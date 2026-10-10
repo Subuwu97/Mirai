@@ -51,5 +51,7 @@ export function reverseGeocode(la, lo) {
   const c = cities[best];
   let country = c.country;
   try { country = countryNames.of(c.country) || c.country; } catch { /* unknown code */ }
-  return { city: c.name, region: admin1.get(`${c.country}.${c.admin1}`) || null, country };
+  // GeoNames lists city districts ("Paris 04 Hôtel-de-Ville", "Lyon 03"); show the city.
+  const city = c.name.replace(/^(.+?)\s+\d{1,2}(\s.*)?$/, '$1');
+  return { city, region: admin1.get(`${c.country}.${c.admin1}`) || null, country };
 }

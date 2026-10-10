@@ -81,7 +81,7 @@ export default function Header() {
 
   return (
     <header className="h-16 flex items-center gap-2 pl-2 pr-2 sm:pr-3 shrink-0">
-      <div className="flex items-center lg:w-[238px] shrink-0">
+      <div className="flex items-center lg:min-w-[238px] lg:pr-4 shrink-0">
         <IconButton icon="menu" label="Main menu" size={48} iconSize={24} onClick={() => setSidebarOpen((o) => !o)} />
         <button type="button" onClick={() => nav('/drive')} className="hidden sm:block pl-1"><Logo name={me.cloudName} /></button>
       </div>

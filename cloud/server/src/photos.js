@@ -92,8 +92,8 @@ async function indexOne(id) {
       gps = parseIso6709(info.location);
     }
   } else {
-    const ex = await exifr.parse(src, { tiff: true, exif: true, gps: true, ifd1: false, xmp: false, icc: false, iptc: false,
-      pick: ['DateTimeOriginal', 'CreateDate', 'OffsetTimeOriginal', 'ExifImageWidth', 'ExifImageHeight', 'ImageWidth', 'ImageHeight', 'Orientation', 'latitude', 'longitude', 'Make', 'Model'] }).catch(() => null);
+    // (No `pick` here: exifr only computes latitude/longitude when it parses the whole GPS block.)
+    const ex = await exifr.parse(src, { tiff: true, exif: true, gps: true, ifd1: false, xmp: false, icc: false, iptc: false, makerNote: false, userComment: false }).catch(() => null);
     if (ex) {
       const d = ex.DateTimeOriginal || ex.CreateDate;
       if (d instanceof Date && !isNaN(d)) {

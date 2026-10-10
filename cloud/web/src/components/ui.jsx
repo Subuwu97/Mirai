@@ -122,16 +122,18 @@ export const Spinner = ({ size = 28 }) => (
 /** Menu opened at a point (right-click). items as in <Menu>. */
 export function ContextMenu({ at, items, onClose }) {
   const ref = useRef(null);
-  const [pos, setPos] = useState(at);
+  const [pos, setPos] = useState(null);
   useClickOutside(ref, onClose, !!at);
   useEffect(() => {
+    setPos(null);
     if (!at || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
     setPos({ x: Math.min(at.x, window.innerWidth - r.width - 8), y: Math.min(at.y, window.innerHeight - r.height - 8) });
   }, [at]);
   if (!at) return null;
+  const p = pos || at;
   return createPortal(
-    <div ref={ref} className="fixed z-[250] py-2 rounded-lg bg-menu shadow-[0_2px_6px_2px_rgba(0,0,0,.15),0_1px_2px_rgba(0,0,0,.3)] w-64 max-h-[80vh] overflow-y-auto scroll-thin" style={{ left: Math.max(8, pos.x), top: Math.max(8, pos.y) }}
+    <div ref={ref} className="fixed z-[250] py-2 rounded-lg bg-menu shadow-[0_2px_6px_2px_rgba(0,0,0,.15),0_1px_2px_rgba(0,0,0,.3)] w-64 max-h-[80vh] overflow-y-auto scroll-thin" style={{ left: Math.max(8, p.x), top: Math.max(8, p.y) }}
       onContextMenu={(e) => e.preventDefault()}>
       {items.filter(Boolean).map((it, i) => it.divider ? <hr key={i} className="my-2 border-line" />
         : (
