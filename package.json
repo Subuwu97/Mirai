@@ -2,13 +2,13 @@
   "name": "tsunami-suite",
   "version": "1.0.0",
   "private": true,
-  "description": "Tsunami (YouTube-style video), Mirai Mail (Gmail-style email), Minami Cloud (Drive-style files), Mirai Photos, and Mirai Account (Google-style single sign-on)",
+  "description": "Tsunami (YouTube-style video), Mirai Mail, Minami Cloud (Drive-style files), Mirai Photos, Mirai Calendar & Contacts, and Mirai Account (single sign-on)",
   "type": "module",
   "scripts": {
     "setup": "node scripts/setup.mjs",
-    "start": "concurrently -k -n accounts,tsunami,mail,cloud -c magenta,cyan,yellow,green \"npm --prefix accounts start\" \"npm --prefix tsunami/server start\" \"npm --prefix mail/server start\" \"npm --prefix cloud/server start\"",
-    "dev": "concurrently -k -n accounts,api,web,mail,mailweb,cloud,cloudweb,photosweb -c magenta,cyan,green,yellow,blue,green,white,red \"npm --prefix accounts run dev\" \"npm --prefix tsunami/server run dev\" \"npm --prefix tsunami/web run dev\" \"npm --prefix mail/server run dev\" \"npm --prefix mail/web run dev\" \"npm --prefix cloud/server run dev\" \"npm --prefix cloud/web run dev\" \"npm --prefix photos/web run dev\"",
-    "build": "npm --prefix tsunami/web run build && npm --prefix mail/web run build && npm --prefix cloud/web run build && npm --prefix photos/web run build"
+    "start": "concurrently -k -n accounts,tsunami,mail,cloud,calendar -c magenta,cyan,yellow,green,blue \"npm --prefix accounts start\" \"npm --prefix tsunami/server start\" \"npm --prefix mail/server start\" \"npm --prefix cloud/server start\" \"npm --prefix calendar/server start\"",
+    "dev": "concurrently -k -n accounts,api,web,mail,mailweb,cloud,cloudweb,photosweb,calendar,calweb,contactsweb \"npm --prefix accounts run dev\" \"npm --prefix tsunami/server run dev\" \"npm --prefix tsunami/web run dev\" \"npm --prefix mail/server run dev\" \"npm --prefix mail/web run dev\" \"npm --prefix cloud/server run dev\" \"npm --prefix cloud/web run dev\" \"npm --prefix photos/web run dev\" \"npm --prefix calendar/server run dev\" \"npm --prefix calendar/web run dev\" \"npm --prefix contacts/web run dev\"",
+    "build": "npm --prefix tsunami/web run build && npm --prefix mail/web run build && npm --prefix cloud/web run build && npm --prefix photos/web run build && npm --prefix calendar/web run build && npm --prefix contacts/web run build"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

@@ -1,0 +1,20 @@
+{
+  "name": "mirai-calendar-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mirai Calendar and Mirai Contacts with CalDAV/CardDAV sync, signed in through Mirai Account",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.0.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "ical.js": "^2.2.1",
+    "jose": "^5.9.6"
+  }
+}
