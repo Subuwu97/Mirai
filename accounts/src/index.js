@@ -17,6 +17,7 @@ import { logEvent, alert, isNewDevice, recentEvents, EVENT_LABELS } from './secu
 import { sendMail, mailConfigured } from './mailer.js';
 import { registerTwoStep, secondSteps } from './twostep.js';
 import { smsEnabled, maskPhone, sendSms } from './sms.js';
+import { registerNotifications } from './notify.js';
 
 await keys();
 
@@ -956,6 +957,8 @@ app.post('/api/internal/authenticate', async (req, res) => {
   if (!r) return res.status(401).json({ error: 'invalid_credentials' });
   res.json({ ...directoryEntry(r.user), via: r.via });
 });
+
+registerNotifications(app, internalClient);
 
 app.use((req, res) => res.status(404).send(cardPage({ title: 'Not found', heading: 'Page not found', sub: `<a href="/myaccount">Go to your account</a>`, body: '' })));
 

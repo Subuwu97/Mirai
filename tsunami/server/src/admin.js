@@ -11,6 +11,7 @@ import { enqueue, videoDir, queueState } from './media.js';
 import { card } from './api.js';
 import { endStream, viewerCount } from './live.js';
 import { watcherCount } from './stats.js';
+import { videoRemoved, channelStatusChanged } from './notify.js';
 
 export const admin = express.Router();
 admin.use(requireAdmin);
@@ -151,6 +152,7 @@ admin.patch('/channels/:id', (req, res) => {
     clean(b.name, 60) || c.name, handle, b.description !== undefined ? clean(b.description, 1000) : c.description, status,
     status === 'suspended' ? (b.status_reason !== undefined ? clean(b.status_reason, 300) : c.status_reason) : null,
     b.verified === undefined ? c.verified : (b.verified ? 1 : 0), owner, c.id);
+  if (status !== c.status) channelStatusChanged(c.id, status, status === 'suspended' ? clean(b.status_reason, 300) || c.status_reason : '');
   if (status === 'suspended') {
     // A suspended channel can't stay on air; it also can't stream again until it's reinstated.
     for (const s of db.prepare(`SELECT id FROM live_streams WHERE channel_id = ? AND status = 'live'`).all(c.id)) endStream(s.id);
@@ -203,6 +205,7 @@ admin.post('/videos/:id/remove', (req, res) => {
   if (!v) return res.status(404).end();
   const reason = clean(req.body.reason, 300) || 'Removed for violating the community guidelines';
   db.prepare(`UPDATE videos SET status = 'removed', removed_reason = ? WHERE id = ?`).run(reason, v.id);
+  if (v.status !== 'removed') videoRemoved(v.id, reason);
   db.prepare(`UPDATE video_reports SET status = 'resolved', resolved_at = ? WHERE video_id = ? AND status = 'open'`).run(now(), v.id);
   res.json(videoRow(getAdminVideo(v.id)));
 });
@@ -256,7 +259,10 @@ admin.post('/reports/:id', (req, res) => {
   if (!r) return res.status(404).end();
   const action = req.body.action;
   if (action === 'remove') {
-    db.prepare(`UPDATE videos SET status = 'removed', removed_reason = ? WHERE id = ?`).run(clean(req.body.reason, 300) || `Removed after a report: ${r.reason}`, r.video_id);
+    const reason = clean(req.body.reason, 300) || `Removed after a report: ${r.reason}`;
+    const was = db.prepare('SELECT status FROM videos WHERE id = ?').get(r.video_id)?.status;
+    db.prepare(`UPDATE videos SET status = 'removed', removed_reason = ? WHERE id = ?`).run(reason, r.video_id);
+    if (was && was !== 'removed') videoRemoved(r.video_id, reason);
     db.prepare(`UPDATE video_reports SET status = 'resolved', resolved_at = ? WHERE video_id = ? AND status = 'open'`).run(now(), r.video_id);
   } else if (action === 'dismiss' || action === 'resolve') {
     db.prepare('UPDATE video_reports SET status = ?, resolved_at = ? WHERE id = ?').run(action === 'dismiss' ? 'dismissed' : 'resolved', now(), r.id);

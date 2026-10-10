@@ -7,6 +7,7 @@ import path from 'node:path';
 import { config, MEDIA_DIR } from './config.js';
 import { db, now, newId } from './db.js';
 import { enqueue, videoDir } from './media.js';
+import { announceLive } from './notify.js';
 
 const running = new Map();   // streamKey -> { streamId, proc, sessionId }
 let nms = null;
@@ -75,6 +76,7 @@ function startPackager(key, channel, sessionId) {
   proc.on('close', () => finishStream(streamId));
   running.set(key, { streamId, proc, sessionId });
   console.log(`[live] ${channel.handle} went live -> stream ${streamId}`);
+  announceLive(channel.id, streamId, channel.live_title || `${channel.name} live`);
 }
 
 function finishStream(streamId) {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import Bell from '../../../../shared/web/Bell.jsx';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Icon, { Logo } from './Icons.jsx';
 import { Avatar, IconButton, Menu, useClickOutside } from './ui.jsx';
@@ -97,6 +98,7 @@ export default function Header() {
         <IconButton icon="computer" label="Connect a computer or phone (WebDAV)" className="hidden md:grid" iconSize={22} onClick={() => setDialog({ type: 'connect' })} />
         <Menu align="right" width={200} trigger={({ toggle }) => <IconButton icon="theme" label="Theme" iconSize={22} className="hidden sm:grid" onClick={toggle} />}
           items={[{ header: 'Theme' }, ...[['system', 'Device default'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => ({ label: l, checked: theme === v, onClick: () => setTheme(v) }))]} />
+        <Bell app="cloud" />
         <div className="hidden sm:block"><Apps accountsUrl={me.accountsUrl} /></div>
         <AccountMenu user={me.user} accountsUrl={me.accountsUrl} brand={me.brand} />
       </div>

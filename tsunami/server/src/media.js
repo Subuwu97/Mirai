@@ -5,6 +5,7 @@ import path from 'node:path';
 import { config, MEDIA_DIR } from './config.js';
 import { db, now } from './db.js';
 import { run, makeThumb as ffThumb } from '../../../shared/media.js';
+import { announceVideo } from './notify.js';
 
 export const videoDir = (id) => path.join(MEDIA_DIR, 'videos', id);
 
@@ -164,6 +165,7 @@ async function transcode(video) {
   db.prepare(`UPDATE videos SET status = 'ready', progress = 100, error = NULL, published_at = COALESCE(published_at, ?) WHERE id = ?`)
     .run(now(), video.id);
   fs.rm(path.join(dir, 'source-video.mp4'), { force: true }, () => {});
+  announceVideo(video.id);
 }
 
 export async function saveCustomThumb(videoId, tmpFile) {

@@ -7,6 +7,8 @@ const target = process.env.API || 'http://localhost:4500';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // shared/web (the notification bell) lives outside this folder: resolve React from here, and let dev serve it.
+  resolve: { dedupe: ['react', 'react-dom'] },
   build: { chunkSizeWarningLimit: 1200 },
-  server: { port: 5177, host: true, proxy: { '/api': { target }, '/auth': { target } } },
+  server: { fs: { allow: ['../..'] }, port: 5177, host: true, proxy: { '/api': { target }, '/auth': { target } } },
 });

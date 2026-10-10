@@ -173,6 +173,23 @@ Photos lives in the `Photos` folder of Minami Cloud and counts toward the same s
   - macOS Calendar / Contacts: Internet Accounts → *Add Other Account*.
   Over plain http, sign-in from outside your own network/Tailscale is refused (`ALLOW_INSECURE_AUTH`). Use HTTPS for phones on the internet.
 
+## Notifications and installable apps
+
+**The bell** sits in the top bar of every app and lists notifications from all of them:
+
+| From | When |
+|---|---|
+| Tsunami | A channel you subscribe to uploads or goes live; comments on your videos; replies to your comments; ❤ from a creator; someone joins your membership; an admin takes down a video or suspends/reinstates your channel |
+| Mail | A new message lands in your Inbox (not spam or filtered away). Messages in one conversation replace each other |
+| Minami Cloud | Someone shares a file or folder with you |
+| Calendar | Event reminders (each event's *Notification* times) |
+
+Invitations and replies to them arrive as email, so they show up as Mail notifications rather than twice. Mirai Account keeps the list for 90 days.
+
+**Pop-up notifications on your devices:** open the bell → ⚙ → turn on *This device*. They then show up even when the app is closed (Web Push, with keys that setup generates; nothing goes through a third-party notification service except the browser's own push relay). Turning it on in one app covers all of them on that device, and the per-app switches choose which apps may pop up. Browsers allow this only over **HTTPS** (or on `localhost`), and on iPhone/iPad only for apps added to the Home Screen (iOS 16.4+).
+
+**Install the apps:** every app can be installed from the browser: *Install app* in Chrome/Edge, *Add to Home Screen* on phones. Installed apps get their own icon and window, start even without a connection (your mail, files and videos still need one), and show the unread count on the app icon where the system supports it. On Android, the installed **Photos**, **Minami Cloud** and **Tsunami** appear in the share sheet: share photos to back them up, any file to save it to My Drive, or a video to upload it.
+
 ## What's in Mirai Account
 
 - Google-style two-step sign-in, sign-up with a `name@mirai.net` address, account chooser (`Switch account`)
@@ -287,7 +304,7 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 
 - **Colours:** Sky Blue `#5CC8FF` → Lavender `#B49CFF` → Sakura Pink `#FF7EB6` (gradient for buttons and Compose), Deep Indigo `#1A1F3D` (dark mode, email header), Moonlight `#E6EFFF`.
 - **Type:** Montserrat for headings and the spaced-out wordmark, Zen Maru Gothic for body text (loaded from Google Fonts; the system font is used if they can't load).
-- **Assets** in `brand/`: `svg/emblem.svg` (torii crescent with sakura), `svg/wordmark*.svg`, app icons for Mail / Video / ID / Cloud / Photos / Calendar / Contacts, PNG app icons (512/192/180), and the night-sky artwork used on the sign-in pages. Setup copies them into each app's `public/brand` folder; edit `brand/` and re-run setup to restyle.
+- **Assets** in `brand/`: `svg/emblem.svg` (torii crescent with sakura), `svg/wordmark*.svg`, app icons for Mail / Video / ID / Cloud / Photos / Calendar / Contacts, PNG app icons (512/192/180), and the night-sky artwork used on the sign-in pages. Setup copies them into each app's `public/brand` folder; edit `brand/` and re-run setup to restyle. The installable-app icons in `brand/png/` are rendered from `brand/svg/icon-*.svg` with `node scripts/make-app-icons.mjs`.
 - `BRAND_NAME` changes the name shown everywhere (the wordmark is set in Montserrat, so any name works). Tsunami keeps its own name and uses the Mirai video icon, and Minami Cloud keeps its name (`CLOUD_NAME`).
 
 **Upgrading from Hy:Rain or Minami:** re-run `npm run setup`. It renames the brand to Mirai, and re-running the service installer replaces the old `hyrain`/`minami` service or `HyRain Servers`/`Minami Servers` task, but keeps your existing email domain, DKIM selector and data, so addresses and DNS records keep working. Use `--email-domain` to move to a new domain on purpose.

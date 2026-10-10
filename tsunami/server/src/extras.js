@@ -10,8 +10,12 @@ import { requireUser } from './auth.js';
 import { toVtt, subtitlePath, languageName } from './media.js';
 import { getVideo, memberLevel } from './api.js';
 import { channelChanged } from './stats.js';
+import { notifier, memberJoined } from './notify.js';
 
 export const extras = express.Router();
+
+// The bell: notifications from every app, kept by Mirai Account.
+notifier.routes(extras, { subOf: (req) => req.user?.sub });
 
 const clean = (s, max) => String(s ?? '').replace(/\u0000/g, '').trim().slice(0, max);
 const ownsVideo = (req, v) => !!(req.user && v && v.ch_user === req.user.id);
@@ -130,6 +134,7 @@ extras.post('/channels/:key/join', requireUser, (req, res) => {
   const existing = db.prepare('SELECT joined_at FROM memberships WHERE user_id = ? AND channel_id = ?').get(req.user.id, c.id);
   // Changing level keeps your "member for N months" time.
   db.prepare('INSERT OR REPLACE INTO memberships (channel_id, user_id, tier_id, joined_at) VALUES (?,?,?,?)').run(c.id, req.user.id, tier.id, existing?.joined_at || now());
+  if (!existing) memberJoined(c.id, req.user.id, tier.name);
   // Members are subscribed too, as on YouTube.
   db.prepare('INSERT OR IGNORE INTO subscriptions (user_id, channel_id, created_at) VALUES (?,?,?)').run(req.user.id, c.id, now());
   channelChanged(c.id);

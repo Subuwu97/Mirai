@@ -8,8 +8,11 @@ const target = process.env.TSUNAMI_API || 'http://localhost:4100';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // shared/web (the notification bell) lives outside this folder: resolve React from here, and let dev serve it.
+  resolve: { dedupe: ['react', 'react-dom'] },
   build: { chunkSizeWarningLimit: 1200 },
   server: {
+    fs: { allow: ['../..'] },
     port: 5173,
     host: true,
     proxy: {

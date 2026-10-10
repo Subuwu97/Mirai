@@ -11,6 +11,7 @@ import { makeAuth } from './auth.js';
 import { api } from './api.js';
 import { dav, wellKnown } from './dav.js';
 import { internal } from './internal.js';
+import { notifier, startReminders } from './notify.js';
 
 function makeApp(client, label, { withInternal } = {}) {
   const app = express();
@@ -27,6 +28,8 @@ function makeApp(client, label, { withInternal } = {}) {
   const auth = makeAuth(client);
   app.use(auth.session);
   app.use(auth.router);
+  app.use('/api', (req, res, next) => { req.appId = client.clientId; next(); });
+  notifier.routes(app, { subOf: (req) => req.user?.sub, appOf: (req) => req.appId, prefix: '/api' });
   app.use('/api', api);
   if (fs.existsSync(path.join(client.webDist, 'index.html'))) {
     app.use(express.static(client.webDist, { index: false, maxAge: '1h' }));
@@ -39,3 +42,4 @@ function makeApp(client, label, { withInternal } = {}) {
 
 makeApp(config.calendar, `${config.brand} Calendar`, { withInternal: true });
 makeApp(config.contacts, `${config.brand} Contacts`);
+startReminders();

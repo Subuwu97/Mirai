@@ -4,6 +4,7 @@ import Icon, { Logo } from './Icons.jsx';
 import { Avatar, IconButton, Menu, useClickOutside } from './ui.jsx';
 import { useApp } from '../lib/app.jsx';
 import { api, loginUrl } from '../lib/api.js';
+import Bell from '../../../../shared/web/Bell.jsx';
 
 function AppsLauncher() {
   const { cfg } = useApp();
@@ -182,6 +183,7 @@ export default function Header() {
                   ...(cfg.liveEnabled !== false ? [{ label: 'Go live', icon: 'live', onClick: () => nav('/studio/live') }] : []),
                 ]} />
                 <IconButton icon="create" label="Create" className="sm:hidden" onClick={() => setUploadOpen(true)} />
+                <Bell app="tsunami" />
                 <AppsLauncher />
                 <AccountMenu />
               </>

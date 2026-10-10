@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, putFile } from './api.js';
 
 const Ctx = createContext(null);
+import { takeSharedFiles } from '../../../../shared/web/pwa.js';
 export const useApp = () => useContext(Ctx);
 
 function applyTheme(t) {
@@ -80,6 +81,12 @@ export function AppProvider({ children }) {
       path: (file.relPath ?? (file.webkitRelativePath ? file.webkitRelativePath.split('/').slice(0, -1).join('/') : '')) || '',
     }))]);
   }, []);
+
+  // Files shared to the installed app from the phone's share sheet go to My Drive.
+  useEffect(() => {
+    if (!me.user) return;
+    takeSharedFiles().then((r) => { if (r?.files.length) { upload(r.files, 'root'); notify(`Uploading ${r.files.length} shared file${r.files.length === 1 ? '' : 's'} to My Drive`); } }).catch(() => {});
+  }, [me.user]); // eslint-disable-line react-hooks/exhaustive-deps
   const cancelUpload = useCallback((id) => {
     if (id === 'all') { running.current.forEach((a) => a()); setUploads((us) => us.map((u) => (u.status === 'queued' ? { ...u, status: 'canceled' } : u))); return; }
     running.current.get(id)?.();

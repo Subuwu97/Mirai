@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, putFile } from './api.js';
 import { startFaceIndexer } from './faces.js';
+import { takeSharedFiles } from '../../../../shared/web/pwa.js';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -92,6 +93,12 @@ export function AppProvider({ children }) {
     refresh();
     loadMe();
   }, [notify, refresh, loadMe]);
+
+  // Photos and videos shared to the installed app from the phone's share sheet are backed up.
+  useEffect(() => {
+    if (!me.user) return;
+    takeSharedFiles().then((r) => { if (r?.files.length) upload(r.files); }).catch(() => {});
+  }, [me.user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value = useMemo(() => ({
     me, loadMe, toast, setToast, notify, version, refresh, sidebarOpen, setSidebarOpen, theme, setTheme: setThemeState,

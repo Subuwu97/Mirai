@@ -13,6 +13,7 @@ import { kindOf, inlineSafe, thumbable } from './mime.js';
 import { sendThumb } from './thumbs.js';
 import { lookupUser, searchDirectory } from './accounts.js';
 
+import { sharedWith } from './notify.js';
 export const api = express.Router();
 const { StorageError, getFile } = S;
 
@@ -321,8 +322,11 @@ api.post('/files/:id/shares', wrap(async (req, res) => {
     S.ensureUser({ sub: acct.sub, username: acct.username, name: acct.name, email: acct.email, picture: acct.picture });
     const existing = db.prepare(`SELECT * FROM shares WHERE file_id = ? AND kind = 'user' AND grantee = ?`).get(f.id, acct.sub);
     if (existing) db.prepare('UPDATE shares SET role = ? WHERE id = ?').run(role, existing.id);
-    else db.prepare(`INSERT INTO shares (id, file_id, kind, grantee, grantee_name, grantee_email, role, created_at) VALUES (?,?,'user',?,?,?,?,?)`)
-      .run(newId(8), f.id, acct.sub, acct.name, acct.email, role, now());
+    else {
+      db.prepare(`INSERT INTO shares (id, file_id, kind, grantee, grantee_name, grantee_email, role, created_at) VALUES (?,?,'user',?,?,?,?,?)`)
+        .run(newId(8), f.id, acct.sub, acct.name, acct.email, role, now());
+      sharedWith(acct.sub, f, req.user, role);
+    }
     added.push(acct.email);
   }
   res.json({ ...sharesOut(f), added });

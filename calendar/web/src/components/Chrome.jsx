@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Bell from '../../../../shared/web/Bell.jsx';
 import { useNavigate } from 'react-router-dom';
 import Icon, { Logo } from './Icons.jsx';
 import { Apps, AccountMenu } from './Account.jsx';
@@ -52,6 +53,7 @@ export function Header() {
             ...[['system', 'Device theme'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => ({ label: l, checked: theme === v, onClick: () => setTheme(v) }))]} />
         </>
       )}
+      <Bell app="calendar" />
       <div className="hidden sm:block"><Apps accountsUrl={me.accountsUrl} /></div>
       <AccountMenu user={me.user} accountsUrl={me.accountsUrl} brand={me.brand} />
     </header>

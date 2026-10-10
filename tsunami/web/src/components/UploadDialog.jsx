@@ -5,6 +5,7 @@ import Icon from './Icons.jsx';
 import { api, uploadWithProgress } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
 import Subtitles from './Subtitles.jsx';
+import { takeSharedFiles } from '../../../../shared/web/pwa.js';
 
 const VIS = [
   ['public', 'Public', 'Everyone can watch your video'],
@@ -65,6 +66,13 @@ export default function UploadDialog() {
   const input = useRef(null);
   const thumbInput = useRef(null);
   const fileTitle = useRef('');
+
+  // A video shared to the installed app from the phone's share sheet opens straight in this dialog.
+  const { me } = useApp();
+  useEffect(() => {
+    if (!me.user) return;
+    takeSharedFiles().then((r) => { const f = r?.files.find((x) => /^(video|audio)\//.test(x.type)) || r?.files[0]; if (f) { setUploadOpen(true); start(f); } }).catch(() => {});
+  }, [me.user]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = () => { setFile(null); setPct(0); setId(null); setStatus(null); setErr(''); setForm({ title: '', description: '', category: 'Entertainment', visibility: 'public', short: 'auto' }); };
   const close = () => { setUploadOpen(false); if (!file || id) setTimeout(reset, 300); };

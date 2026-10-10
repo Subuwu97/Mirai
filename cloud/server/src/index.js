@@ -12,6 +12,7 @@ import { api, publicApi } from './api.js';
 import { dav } from './dav.js';
 import { internal } from './internal.js';
 import { photosApi, sharedAlbumApi, startPhotos } from './photos.js';
+import { notifier } from './notify.js';
 
 function base() {
   const app = express();
@@ -45,6 +46,8 @@ cloud.use(jsonBody('1mb'));
 cloud.use('/api/public', publicApi);
 cloud.use(cloudAuth.session);
 cloud.use(cloudAuth.router);
+// The bell: notifications from every app, kept by Mirai Account.
+notifier.routes(cloud, { subOf: (req) => req.user?.sub, appOf: () => 'cloud', prefix: '/api' });
 cloud.use('/api', api);
 serveWeb(cloud, config.cloud.webDist, config.cloudName);
 
@@ -61,6 +64,7 @@ if (config.photos.enabled) {
   photos.use('/api/shared', sharedAlbumApi);
   photos.use(photosAuth.session);
   photos.use(photosAuth.router);
+  notifier.routes(photos, { subOf: (req) => req.user?.sub, appOf: () => 'photos', prefix: '/api' });
   photos.use('/api', photosApi);
   serveWeb(photos, config.photos.webDist, `${config.brand} Photos`);
   photos.listen(config.photos.port, config.host, () => {

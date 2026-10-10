@@ -5,6 +5,7 @@ import { db, now } from './db.js';
 import { storeMessage, notify } from './store.js';
 import { scoreMessage } from './spam.js';
 import { runFilters, messageInfo, forwardCopy, maybeAutoReply } from './filters.js';
+import { newMail } from './notify.js';
 
 export async function deliverInbound(mailbox, raw, ctx = {}) {
   const parsed = await simpleParser(raw, { skipTextToHtml: true, skipImageLinks: true, keepCidLinks: true });
@@ -52,5 +53,6 @@ export async function deliverInbound(mailbox, raw, ctx = {}) {
     if (folder === 'inbox') await maybeAutoReply(mailbox, parsed, { storeSent: (r) => storeMessage(mailbox, r, { folder: 'sent', unread: false, quiet: true }) }).catch((e) => console.error('[vacation]', e.message));
   }
   notify(mailbox.sub, 'changed');
+  if (folder === 'inbox') newMail(mailbox, id);
   return { id, folder, spam };
 }

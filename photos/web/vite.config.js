@@ -29,6 +29,8 @@ const faceModels = () => ({
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), faceModels()],
+  // shared/web (the notification bell) lives outside this folder: resolve React from here, and let dev serve it.
+  resolve: { dedupe: ['react', 'react-dom'] },
   build: { chunkSizeWarningLimit: 2500 },
-  server: { port: 5176, host: true, proxy: { '/api': { target }, '/auth': { target } } },
+  server: { fs: { allow: ['../..'] }, port: 5176, host: true, proxy: { '/api': { target }, '/auth': { target } } },
 });

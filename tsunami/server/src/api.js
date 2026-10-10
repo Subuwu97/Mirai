@@ -8,6 +8,7 @@ import { db, now, newId, newStreamKey } from './db.js';
 import { requireUser, requireActiveChannel } from './auth.js';
 import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath } from './media.js';
 import { videoChanged, channelChanged, watchStats } from './stats.js';
+import { announceVideo, commentPosted, commentHearted } from './notify.js';
 import { addWatcher, broadcast, viewerCount, liveDir } from './live.js';
 import { cloudEnabled, cloudJson, downloadTo, CloudError } from './cloud.js';
 
@@ -343,6 +344,7 @@ api.patch('/videos/:id', requireUser, (req, res) => {
     b.music.filter((m) => m && clean(m.title, 200)).slice(0, 30).forEach((m, i) => db.prepare(`INSERT INTO video_music (video_id, position, title, artist, album, year, source) VALUES (?,?,?,?,?,?, 'manual')`)
       .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4)));
   }
+  announceVideo(v.id); // first time it's public (or members-only) and ready
   res.json(videoDetail(req, getVideo(v.id)));
 });
 
@@ -412,16 +414,20 @@ api.post('/videos/:id/comments', requireUser, (req, res) => {
   const text = clean(req.body.text, 2000);
   if (!text) return res.status(400).json({ error: 'empty' });
   let parentId = req.body.parent_id ? Number(req.body.parent_id) : null;
+  let replyTo = null;
   if (parentId) {
     const parent = db.prepare('SELECT * FROM comments WHERE id = ? AND video_id = ?').get(parentId, v.id);
     if (!parent) return res.status(400).end();
+    replyTo = parent;
     parentId = parent.parent_id || parent.id; // one level of threading, like YouTube
   }
   const info = db.prepare('INSERT INTO comments (video_id, user_id, parent_id, text, created_at) VALUES (?,?,?,?,?)').run(v.id, req.user.id, parentId, text, now());
   if (parentId) db.prepare('UPDATE comments SET reply_count = reply_count + 1 WHERE id = ?').run(parentId);
   db.prepare('UPDATE videos SET comment_count = comment_count + 1 WHERE id = ?').run(v.id);
   videoChanged(v.id);
-  res.status(201).json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(info.lastInsertRowid), v.ch_user, v.channel_id));
+  const posted = commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(info.lastInsertRowid), v.ch_user, v.channel_id);
+  commentPosted(v, req.user.id, posted.author.name, text, replyTo);
+  res.status(201).json(posted);
 });
 
 api.patch('/comments/:id', requireUser, (req, res) => {
@@ -439,7 +445,10 @@ api.patch('/comments/:id', requireUser, (req, res) => {
       if (b.pinned) db.prepare('UPDATE comments SET pinned = 0 WHERE video_id = ?').run(v.id);
       db.prepare('UPDATE comments SET pinned = ? WHERE id = ?').run(b.pinned ? 1 : 0, c.id);
     }
-    if (b.hearted !== undefined) db.prepare('UPDATE comments SET hearted = ? WHERE id = ?').run(b.hearted ? 1 : 0, c.id);
+    if (b.hearted !== undefined) {
+      db.prepare('UPDATE comments SET hearted = ? WHERE id = ?').run(b.hearted ? 1 : 0, c.id);
+      if (b.hearted && !c.hearted) commentHearted(v, c);
+    }
   }
   res.json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(c.id), v.ch_user, v.channel_id));
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import Bell from '../../../../shared/web/Bell.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
 import Icon, { Logo } from './Icons.jsx';
 import { Avatar, IconButton, useClickOutside } from './ui.jsx';
@@ -124,6 +125,7 @@ export default function Header() {
       <div className="flex items-center gap-1 shrink-0">
         <IconButton icon="help" label="Keyboard shortcuts" className="hidden md:grid" iconSize={24} onClick={() => window.dispatchEvent(new Event('hrm-shortcuts'))} />
         <IconButton icon="settings" label="Settings" iconSize={24} className="hidden sm:grid" onClick={() => setSettingsOpen(true)} />
+        <Bell app="mail" />
         <div className="hidden sm:block"><Apps /></div>
         <AccountMenu />
       </div>

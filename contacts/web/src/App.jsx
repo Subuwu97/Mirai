@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import Bell from '../../../shared/web/Bell.jsx';
 import { BrowserRouter, Routes, Route, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AppProvider, useApp } from './lib/app.jsx';
 import Icon, { Logo } from './components/Icons.jsx';
@@ -38,6 +39,7 @@ function Header() {
       <div className="flex-1 hidden sm:block" />
       <Menu align="right" width={200} trigger={({ toggle }) => <IconButton icon="theme" label="Theme" iconSize={22} className="hidden sm:grid" onClick={toggle} />}
         items={[{ header: 'Theme' }, ...[['system', 'Device default'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => ({ label: l, checked: theme === v, onClick: () => setTheme(v) }))]} />
+      <Bell app="contacts" />
       <div className="hidden sm:block"><Apps accountsUrl={me.accountsUrl} /></div>
       <AccountMenu user={me.user} accountsUrl={me.accountsUrl} brand={me.brand} />
     </header>

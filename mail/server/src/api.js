@@ -15,7 +15,11 @@ import { suiteFetch, suiteJson, suiteEnabled, SuiteError } from './suite.js';
 import { isCalendarAttachment, parseInvite } from './invite.js';
 import { Readable } from 'node:stream';
 
+import { notifier } from './notify.js';
 export const api = express.Router();
+
+// The bell: notifications from every app, kept by Mirai Account.
+notifier.routes(api, { subOf: (req) => req.mailbox?.sub });
 
 const FOLDERS = ['inbox', 'starred', 'snoozed', 'important', 'sent', 'drafts', 'all', 'spam', 'trash'];
 const NOT_JUNK = `folder NOT IN ('trash','spam')`;

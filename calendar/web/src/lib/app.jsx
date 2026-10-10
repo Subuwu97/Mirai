@@ -16,7 +16,12 @@ export function AppProvider({ children }) {
   const [calendars, setCalendars] = useState([]);
   const [events, setEvents] = useState([]);
   const [view, setViewState] = useState(() => { try { return localStorage.getItem('mcal-view') || (window.innerWidth < 640 ? 'schedule' : 'week'); } catch { return 'week'; } });
-  const [date, setDate] = useState(() => startOfDay(new Date()));
+  // ?date=YYYY-MM-DD (links from reminder notifications) opens that day.
+  const [date, setDate] = useState(() => {
+    const q = new URLSearchParams(location.search).get('date');
+    const m = q && /^(\d{4})-(\d{2})-(\d{2})$/.exec(q);
+    return startOfDay(m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date());
+  });
   const [toast, setToast] = useState(null);
   const [version, setVersion] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
