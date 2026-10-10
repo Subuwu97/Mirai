@@ -17,6 +17,7 @@ export function Thumb({ v, resumeAt, className = '', rounded = 'rounded-xl' }) {
       {v.status === 'live' || v.viewers !== undefined
         ? <span className="absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded bg-live text-white text-xs font-medium px-1.5 py-0.5"><Icon name="live" size={14} />LIVE</span>
         : v.duration > 0 && <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 text-white text-xs font-medium px-1 py-px">{duration(v.duration)}</span>}
+      {v.members_only && <span className="absolute left-1.5 bottom-1.5 flex items-center gap-1 rounded bg-[#2ba640] text-white text-[11px] font-medium px-1.5 py-0.5"><Icon name="star" size={12} />Members only</span>}
       {v.status === 'processing' && <span className="absolute inset-0 grid place-items-center bg-black/60 text-white text-sm">Processing…</span>}
       {pct > 0 && <span className="absolute left-0 bottom-0 h-1 bg-white/40 w-full"><span className="block h-full bg-accent" style={{ width: `${pct}%` }} /></span>}
     </div>

@@ -5,8 +5,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, MEDIA_DIR, CATEGORIES } from './config.js';
 import { db, now, newId, newStreamKey } from './db.js';
-import { requireUser } from './auth.js';
-import { enqueue, videoDir, saveCustomThumb, saveImage, queueState } from './media.js';
+import { requireUser, requireActiveChannel } from './auth.js';
+import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath } from './media.js';
+import { videoChanged, channelChanged, watchStats } from './stats.js';
 import { addWatcher, broadcast, viewerCount, liveDir } from './live.js';
 import { cloudEnabled, cloudJson, downloadTo, CloudError } from './cloud.js';
 
@@ -14,9 +15,10 @@ export const api = express.Router();
 
 // ---------------------------------------------------------------- helpers
 
-const VIDEO_SELECT = `SELECT v.*, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, u.picture) AS ch_avatar, c.user_id AS ch_user
+const VIDEO_SELECT = `SELECT v.*, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS ch_avatar, c.user_id AS ch_user
   FROM videos v JOIN channels c ON c.id = v.channel_id JOIN users u ON u.id = c.user_id`;
-const PUBLIC = `v.status = 'ready' AND v.visibility = 'public'`;
+// Listed everywhere: ready, public, and not on a channel an admin has suspended.
+export const PUBLIC = `v.status = 'ready' AND v.visibility = 'public' AND v.channel_id NOT IN (SELECT id FROM channels WHERE status = 'suspended')`;
 
 const channelBrief = (r) => ({ id: r.channel_id, handle: r.ch_handle, name: r.ch_name, avatar: r.ch_avatar });
 
@@ -24,11 +26,11 @@ export function card(v) {
   return {
     id: v.id, title: v.title, thumb: v.thumb, duration: v.duration, views: v.views,
     published_at: v.published_at || v.created_at, is_short: !!v.is_short, was_live: !!v.live_stream_id,
-    status: v.status, visibility: v.visibility, channel: channelBrief(v),
+    status: v.status, visibility: v.visibility, members_only: v.visibility === 'members', channel: channelBrief(v),
   };
 }
 
-const LIVE_SELECT = `SELECT s.*, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, u.picture) AS ch_avatar
+const LIVE_SELECT = `SELECT s.*, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS ch_avatar, c.user_id AS ch_user
   FROM live_streams s JOIN channels c ON c.id = s.channel_id JOIN users u ON u.id = c.user_id`;
 
 function liveCard(s) {
@@ -49,12 +51,24 @@ function paging(req, def = 24) {
 }
 const pageOut = (items, p) => ({ items, next: items.length === p.limit ? p.page + 1 : null });
 
-const getVideo = (id) => db.prepare(`${VIDEO_SELECT} WHERE v.id = ?`).get(id);
-const isOwner = (req, v) => !!(req.channel && v && v.channel_id === req.channel.id);
+export const getVideo = (id) => db.prepare(`${VIDEO_SELECT} WHERE v.id = ?`).get(id);
+// Owners manage a video from any of their channels (their own or a brand channel they were given).
+const isOwner = (req, v) => !!(req.user && v && v.ch_user === req.user.id);
+
+/** Membership level (tier position) the user has on a channel, or 0. */
+export function memberLevel(userId, channelId) {
+  if (!userId) return 0;
+  return db.prepare('SELECT t.position FROM memberships m JOIN membership_tiers t ON t.id = m.tier_id WHERE m.user_id = ? AND m.channel_id = ?').get(userId, channelId)?.position || 0;
+}
+function channelSuspended(channelId) { return db.prepare(`SELECT 1 FROM channels WHERE id = ? AND status = 'suspended'`).get(channelId); }
+
+/** true, false, or 'members' (a members-only video the viewer hasn't joined for). */
 function canView(req, v) {
   if (!v) return false;
-  if (isOwner(req, v)) return true;
-  return v.status === 'ready' && v.visibility !== 'private';
+  if (isOwner(req, v) || req.user?.is_admin) return true;
+  if (v.status !== 'ready' || v.visibility === 'private' || channelSuspended(v.channel_id)) return false;
+  if (v.visibility === 'members') return memberLevel(req.user?.id, v.channel_id) >= (v.members_tier || 1) ? true : 'members';
+  return true;
 }
 
 function subscriberCount(channelId) {
@@ -77,9 +91,11 @@ api.get('/config', (req, res) => {
 api.get('/me', (req, res) => {
   if (!req.user) return res.json({ user: null });
   const c = req.channel;
+  const mine = db.prepare('SELECT * FROM channels WHERE user_id = ? ORDER BY is_primary DESC, created_at').all(req.user.id);
   res.json({
-    user: { id: req.user.id, name: req.user.name, email: req.user.email, picture: req.user.picture },
-    channel: c && { id: c.id, handle: c.handle, name: c.name, avatar: c.avatar || req.user.picture },
+    user: { id: req.user.id, name: req.user.name, email: req.user.email, picture: req.user.picture, is_admin: !!req.user.is_admin },
+    channel: c && { id: c.id, handle: c.handle, name: c.name, avatar: c.avatar || (c.is_primary ? req.user.picture : null), status: c.status, status_reason: c.status_reason, is_primary: !!c.is_primary },
+    channels: mine.map((x) => ({ id: x.id, handle: x.handle, name: x.name, avatar: x.avatar || (x.is_primary ? req.user.picture : null), is_primary: !!x.is_primary, status: x.status })),
   });
 });
 
@@ -139,7 +155,7 @@ api.get('/search', (req, res) => {
   const rows = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND ${where} LIMIT 300`).all(params);
   const rel = (v) => terms.reduce((s, t) => s + (v.title.toLowerCase().includes(t) ? 3 : 0) + (v.ch_name.toLowerCase().includes(t) ? 1 : 0), 0) + Math.log10(v.views + 1);
   rows.sort((a, b) => rel(b) - rel(a));
-  const channels = p.page === 0 ? db.prepare(`SELECT c.*, COALESCE(c.avatar, u.picture) AS av FROM channels c JOIN users u ON u.id = c.user_id
+  const channels = p.page === 0 ? db.prepare(`SELECT c.*, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS av FROM channels c JOIN users u ON u.id = c.user_id
     WHERE lower(c.name) LIKE @t0 OR lower(c.handle) LIKE @t0 LIMIT 3`).all(params).map((c) => ({
     id: c.id, handle: c.handle, name: c.name, avatar: c.av, description: c.description, subscribers: subscriberCount(c.id),
     videos: db.prepare(`SELECT COUNT(*) n FROM videos v WHERE v.channel_id = ? AND ${PUBLIC}`).get(c.id).n,
@@ -162,18 +178,39 @@ function videoDetail(req, v) {
     hls: v.status === 'ready' ? `/media/videos/${v.id}/hls/master.m3u8` : null,
     live_stream_id: v.live_stream_id,
     is_owner: isOwner(req, v),
+    removed_reason: v.status === 'removed' ? v.removed_reason || 'Removed by an admin' : undefined,
+    members_tier: v.visibility === 'members' ? v.members_tier || 1 : undefined,
     channel: {
-      ...channelBrief(v), subscribers: subscriberCount(v.channel_id),
+      ...channelBrief(v), subscribers: subscriberCount(v.channel_id), verified: !!db.prepare('SELECT verified FROM channels WHERE id = ?').get(v.channel_id)?.verified,
       subscribed: !!(uid && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(uid, v.channel_id)),
+      memberships: db.prepare('SELECT COUNT(*) n FROM membership_tiers WHERE channel_id = ? AND active = 1').get(v.channel_id).n > 0,
+      member_level: memberLevel(uid, v.channel_id),
+      members: db.prepare('SELECT COUNT(*) n FROM memberships WHERE channel_id = ?').get(v.channel_id).n,
     },
-    me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0 },
+    subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ? ORDER BY lang').all(v.id)
+      .map((t) => ({ ...t, url: `/media/videos/${v.id}/subs/${t.id}.vtt` })),
+    music: db.prepare('SELECT title, artist, album, year, source FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
+    me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin },
   };
 }
 
 api.get('/videos/:id', (req, res) => {
   const v = getVideo(req.params.id);
-  if (!canView(req, v)) return res.status(404).json({ error: 'not_found' });
+  const ok = canView(req, v);
+  if (ok === 'members') {
+    // Members-only: show what it is and how to join, not the video itself.
+    return res.status(403).json({ error: 'members_only', video: { ...card(v), description: v.description.slice(0, 300) },
+      channel: { ...channelBrief(v), id: v.channel_id }, tier: v.members_tier || 1 });
+  }
+  if (!ok) return res.status(404).json({ error: 'not_found' });
   res.json(videoDetail(req, v));
+});
+
+/** Live likes, views, comment and subscriber counts for everyone on the watch page (SSE). */
+api.get('/videos/:id/live-stats', (req, res) => {
+  const v = getVideo(req.params.id);
+  if (canView(req, v) !== true) return res.status(404).end();
+  watchStats(v.id, v.channel_id, req, res);
 });
 
 api.get('/videos/:id/related', (req, res) => {
@@ -192,7 +229,7 @@ api.post('/videos/:id/view', (req, res) => {
   if (!canView(req, v)) return res.status(404).end();
   const viewer = req.user ? `u${req.user.id}` : 'a' + crypto.createHash('sha1').update(`${req.ip}|${req.get('user-agent')}`).digest('hex').slice(0, 16);
   const info = db.prepare('INSERT OR IGNORE INTO view_log (video_id, viewer, at) VALUES (?,?,?)').run(v.id, viewer, now());
-  if (info.changes) db.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').run(v.id);
+  if (info.changes) { db.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').run(v.id); videoChanged(v.id); }
   res.json({ views: v.views + info.changes });
 });
 
@@ -217,7 +254,9 @@ api.post('/videos/:id/rate', requireUser, (req, res) => {
       dislikes = (SELECT COUNT(*) FROM video_ratings WHERE video_id = @id AND value = -1) WHERE id = @id`).run({ id: v.id });
   });
   tx();
-  res.json({ rating: value, likes: getVideo(v.id).likes });
+  videoChanged(v.id);
+  const after = getVideo(v.id);
+  res.json({ rating: value, likes: after.likes, dislikes: after.dislikes });
 });
 
 // ---- upload
@@ -232,10 +271,11 @@ const upload = multer({
     filename: (req, file, cb) => cb(null, 'source' + (path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 6) || '.mp4')),
   }),
   limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 },
-  fileFilter: (req, file, cb) => cb(null, /^video\//.test(file.mimetype) || /\.(mkv|mov|mp4|webm|avi|flv|m4v|ts|wmv)$/i.test(file.originalname)),
+  // Video files, and music (audio files become a video of the cover art or a waveform).
+  fileFilter: (req, file, cb) => cb(null, /^(video|audio)\//.test(file.mimetype) || /\.(mkv|mov|mp4|webm|avi|flv|m4v|ts|wmv|mp3|m4a|flac|wav|ogg|opus|aac)$/i.test(file.originalname)),
 });
 
-api.post('/videos', requireUser, upload.single('file'), (req, res) => {
+api.post('/videos', requireUser, requireActiveChannel, upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'no_file', message: 'Choose a video file to upload.' });
   const b = req.body;
   const title = clean(b.title, 100) || path.parse(req.file.originalname).name.slice(0, 100);
@@ -251,16 +291,19 @@ api.post('/videos', requireUser, upload.single('file'), (req, res) => {
 // ---- import from Minami Cloud
 
 api.get('/cloud/folders/:id', requireUser, async (req, res) => {
-  try { res.json(await cloudJson(req.user, `/folders/${encodeURIComponent(req.params.id)}?kind=video`)); }
+  try {
+    const r = await cloudJson(req.user, `/folders/${encodeURIComponent(req.params.id)}`);
+    res.json({ ...r, items: r.items.filter((f) => f.folder || f.kind === 'video' || f.kind === 'audio') });
+  }
   catch (e) { res.status(e.status || 500).json({ error: 'cloud', message: e.message }); }
 });
 
 /** POST /api/videos/from-cloud { file_id } — copies a video from Minami Cloud and starts processing it, like an upload. */
-api.post('/videos/from-cloud', requireUser, async (req, res) => {
+api.post('/videos/from-cloud', requireUser, requireActiveChannel, async (req, res) => {
   const id = newId();
   try {
     const meta = await cloudJson(req.user, `/files/${encodeURIComponent(String(req.body.file_id || ''))}`);
-    if (meta.folder || !/^video\//.test(meta.mime || '')) return res.status(400).json({ error: 'not_video', message: 'Choose a video file.' });
+    if (meta.folder || !/^(video|audio)\//.test(meta.mime || '')) return res.status(400).json({ error: 'not_video', message: 'Choose a video or music file.' });
     if (meta.size > config.maxUploadMb * 1024 * 1024) return res.status(413).json({ error: 'too_large', message: `File is larger than ${config.maxUploadMb} MB.` });
     const dir = videoDir(id);
     fs.mkdirSync(dir, { recursive: true });
@@ -280,18 +323,26 @@ api.post('/videos/from-cloud', requireUser, async (req, res) => {
 api.get('/videos/:id/status', requireUser, (req, res) => {
   const v = getVideo(req.params.id);
   if (!isOwner(req, v)) return res.status(404).end();
-  res.json({ status: v.status, progress: v.progress, error: v.error, thumb: v.thumb, queue: queueState() });
+  res.json({ status: v.status, progress: v.progress, error: v.error, thumb: v.thumb, title: v.title, category: v.category, queue: queueState() });
 });
 
 api.patch('/videos/:id', requireUser, (req, res) => {
   const v = getVideo(req.params.id);
   if (!isOwner(req, v)) return res.status(404).end();
   const b = req.body;
-  db.prepare('UPDATE videos SET title = ?, description = ?, category = ?, visibility = ?, is_short = ? WHERE id = ?').run(
+  const vis = ['public', 'unlisted', 'private', 'members'].includes(b.visibility) ? b.visibility : v.visibility;
+  if (vis === 'members' && !db.prepare('SELECT 1 FROM membership_tiers WHERE channel_id = ? AND active = 1').get(v.channel_id)) {
+    return res.status(400).json({ error: 'no_tiers', message: 'Set up memberships first (Studio → Memberships).' });
+  }
+  db.prepare('UPDATE videos SET title = ?, description = ?, category = ?, visibility = ?, is_short = ?, members_tier = ? WHERE id = ?').run(
     clean(b.title, 100) || v.title, b.description !== undefined ? clean(b.description, 5000) : v.description,
-    CATEGORIES.includes(b.category) ? b.category : v.category,
-    ['public', 'unlisted', 'private'].includes(b.visibility) ? b.visibility : v.visibility,
-    b.is_short === undefined ? v.is_short : (b.is_short ? 1 : 0), v.id);
+    CATEGORIES.includes(b.category) ? b.category : v.category, vis,
+    b.is_short === undefined ? v.is_short : (b.is_short ? 1 : 0), vis === 'members' ? Math.max(1, Number(b.members_tier) || v.members_tier || 1) : null, v.id);
+  if (Array.isArray(b.music)) {
+    db.prepare('DELETE FROM video_music WHERE video_id = ?').run(v.id);
+    b.music.filter((m) => m && clean(m.title, 200)).slice(0, 30).forEach((m, i) => db.prepare(`INSERT INTO video_music (video_id, position, title, artist, album, year, source) VALUES (?,?,?,?,?,?, 'manual')`)
+      .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4)));
+  }
   res.json(videoDetail(req, getVideo(v.id)));
 });
 
@@ -317,17 +368,26 @@ api.post('/videos/:id/thumbnail', requireUser, imageUpload.single('image'), asyn
 
 // ---------------------------------------------------------------- comments
 
-function commentOut(req, c, videoOwnerUser) {
+/** "Member (5 months)" badge for someone who has joined the video's channel. */
+export function memberBadge(userId, channelId) {
+  const m = db.prepare('SELECT m.joined_at, t.name, t.color FROM memberships m JOIN membership_tiers t ON t.id = m.tier_id WHERE m.user_id = ? AND m.channel_id = ?').get(userId, channelId);
+  if (!m) return null;
+  const months = Math.floor((now() - m.joined_at) / (30.44 * 864e5));
+  return { tier: m.name, color: m.color, months };
+}
+
+function commentOut(req, c, videoOwnerUser, channelId) {
   return {
     id: c.id, text: c.text, likes: c.likes, reply_count: c.reply_count, pinned: !!c.pinned, hearted: !!c.hearted,
     created_at: c.created_at, edited: !!c.edited_at, parent_id: c.parent_id,
-    author: { id: c.user_id, name: c.ch_name || c.u_name, handle: c.ch_handle, avatar: c.ch_avatar || c.u_picture, is_creator: c.user_id === videoOwnerUser },
+    author: { id: c.user_id, name: c.ch_name || c.u_name, handle: c.ch_handle, avatar: c.ch_avatar || c.u_picture, is_creator: c.user_id === videoOwnerUser,
+      member: channelId ? memberBadge(c.user_id, channelId) : null },
     liked: !!(req.user && db.prepare('SELECT 1 FROM comment_likes WHERE user_id = ? AND comment_id = ?').get(req.user.id, c.id)),
     mine: req.user?.id === c.user_id,
   };
 }
 const COMMENT_SELECT = `SELECT cm.*, u.name AS u_name, u.picture AS u_picture, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, u.picture) AS ch_avatar
-  FROM comments cm JOIN users u ON u.id = cm.user_id LEFT JOIN channels c ON c.user_id = u.id`;
+  FROM comments cm JOIN users u ON u.id = cm.user_id LEFT JOIN channels c ON c.user_id = u.id AND c.is_primary = 1`;
 
 api.get('/videos/:id/comments', (req, res) => {
   const v = getVideo(req.params.id);
@@ -335,7 +395,7 @@ api.get('/videos/:id/comments', (req, res) => {
   const p = paging(req, 20);
   const order = req.query.sort === 'new' ? 'cm.pinned DESC, cm.created_at DESC' : 'cm.pinned DESC, (cm.likes * 3 + cm.reply_count * 2 + cm.hearted * 5) DESC, cm.created_at DESC';
   const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.video_id = ? AND cm.parent_id IS NULL ORDER BY ${order} LIMIT ? OFFSET ?`).all(v.id, p.limit, p.offset);
-  res.json({ ...pageOut(rows.map((c) => commentOut(req, c, v.ch_user)), p), total: v.comment_count });
+  res.json({ ...pageOut(rows.map((c) => commentOut(req, c, v.ch_user, v.channel_id)), p), total: v.comment_count });
 });
 
 api.get('/comments/:id/replies', (req, res) => {
@@ -343,7 +403,7 @@ api.get('/comments/:id/replies', (req, res) => {
   const v = parent && getVideo(parent.video_id);
   if (!canView(req, v)) return res.status(404).end();
   const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.parent_id = ? ORDER BY cm.created_at ASC LIMIT 200`).all(parent.id);
-  res.json(rows.map((c) => commentOut(req, c, v.ch_user)));
+  res.json(rows.map((c) => commentOut(req, c, v.ch_user, v.channel_id)));
 });
 
 api.post('/videos/:id/comments', requireUser, (req, res) => {
@@ -360,7 +420,8 @@ api.post('/videos/:id/comments', requireUser, (req, res) => {
   const info = db.prepare('INSERT INTO comments (video_id, user_id, parent_id, text, created_at) VALUES (?,?,?,?,?)').run(v.id, req.user.id, parentId, text, now());
   if (parentId) db.prepare('UPDATE comments SET reply_count = reply_count + 1 WHERE id = ?').run(parentId);
   db.prepare('UPDATE videos SET comment_count = comment_count + 1 WHERE id = ?').run(v.id);
-  res.status(201).json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(info.lastInsertRowid), v.ch_user));
+  videoChanged(v.id);
+  res.status(201).json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(info.lastInsertRowid), v.ch_user, v.channel_id));
 });
 
 api.patch('/comments/:id', requireUser, (req, res) => {
@@ -380,18 +441,19 @@ api.patch('/comments/:id', requireUser, (req, res) => {
     }
     if (b.hearted !== undefined) db.prepare('UPDATE comments SET hearted = ? WHERE id = ?').run(b.hearted ? 1 : 0, c.id);
   }
-  res.json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(c.id), v.ch_user));
+  res.json(commentOut(req, db.prepare(`${COMMENT_SELECT} WHERE cm.id = ?`).get(c.id), v.ch_user, v.channel_id));
 });
 
 api.delete('/comments/:id', requireUser, (req, res) => {
   const c = db.prepare('SELECT * FROM comments WHERE id = ?').get(req.params.id);
   if (!c) return res.status(404).end();
   const v = getVideo(c.video_id);
-  if (c.user_id !== req.user.id && !isOwner(req, v)) return res.status(403).end();
+  if (c.user_id !== req.user.id && !isOwner(req, v) && !req.user.is_admin) return res.status(403).end();
   const removed = 1 + (c.parent_id ? 0 : c.reply_count);
   db.prepare('DELETE FROM comments WHERE id = ?').run(c.id);
   if (c.parent_id) db.prepare('UPDATE comments SET reply_count = MAX(0, reply_count - 1) WHERE id = ?').run(c.parent_id);
   db.prepare('UPDATE videos SET comment_count = MAX(0, comment_count - ?) WHERE id = ?').run(removed, c.video_id);
+  videoChanged(c.video_id);
   res.json({ ok: true });
 });
 
@@ -409,7 +471,7 @@ api.post('/comments/:id/like', requireUser, (req, res) => {
 
 function findChannel(key) {
   const k = String(key).replace(/^@/, '');
-  return db.prepare(`SELECT c.*, COALESCE(c.avatar, u.picture) AS av FROM channels c JOIN users u ON u.id = c.user_id WHERE c.id = ? OR c.handle = ?`).get(k, k);
+  return db.prepare(`SELECT c.*, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS av FROM channels c JOIN users u ON u.id = c.user_id WHERE c.id = ? OR c.handle = ?`).get(k, k);
 }
 
 api.get('/channels/:key', (req, res) => {
@@ -422,8 +484,12 @@ api.get('/channels/:key', (req, res) => {
     id: c.id, handle: c.handle, name: c.name, description: c.description, avatar: c.av, banner: c.banner, created_at: c.created_at,
     subscribers: subscriberCount(c.id), video_count: stats.n, total_views: stats.views, playlist_count: pl,
     subscribed: !!(req.user && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(req.user.id, c.id)),
-    is_owner: req.channel?.id === c.id,
+    is_owner: !!(req.user && c.user_id === req.user.id),
     live: live ? liveCard(live) : null,
+    verified: !!c.verified, suspended: c.status === 'suspended', status_reason: c.status === 'suspended' ? c.status_reason : undefined,
+    memberships: db.prepare('SELECT COUNT(*) n FROM membership_tiers WHERE channel_id = ? AND active = 1').get(c.id).n > 0,
+    member_level: memberLevel(req.user?.id, c.id),
+    members: db.prepare('SELECT COUNT(*) n FROM memberships WHERE channel_id = ?').get(c.id).n,
   });
 });
 
@@ -431,7 +497,13 @@ api.get('/channels/:key/videos', (req, res) => {
   const c = findChannel(req.params.key);
   if (!c) return res.status(404).end();
   const p = paging(req, 30);
-  const tab = ['videos', 'shorts', 'live'].includes(req.query.tab) ? req.query.tab : 'videos';
+  const tab = ['videos', 'shorts', 'live', 'members'].includes(req.query.tab) ? req.query.tab : 'videos';
+  if (c.status === 'suspended') return res.json(pageOut([], p));
+  if (tab === 'members') {
+    // Members-only videos are listed for everyone (locked for non-members), like YouTube's Membership tab.
+    const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND v.status = 'ready' AND v.visibility = 'members' ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset);
+    return res.json(pageOut(rows.map(card), p));
+  }
   const filter = tab === 'shorts' ? 'v.is_short = 1' : tab === 'live' ? 'v.live_stream_id IS NOT NULL' : 'v.is_short = 0 AND v.live_stream_id IS NULL';
   const order = { popular: 'v.views DESC', oldest: 'v.published_at ASC' }[req.query.sort] || 'v.published_at DESC';
   const items = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND ${PUBLIC} AND ${filter} ORDER BY ${order} LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset).map(card);
@@ -441,7 +513,8 @@ api.get('/channels/:key/videos', (req, res) => {
 api.get('/channels/:key/playlists', (req, res) => {
   const c = findChannel(req.params.key);
   if (!c) return res.status(404).end();
-  const rows = db.prepare(`SELECT * FROM playlists WHERE user_id = ? AND visibility = 'public' AND kind = 'user' ORDER BY updated_at DESC`).all(c.user_id);
+  // Playlists belong to the account, so only its own (primary) channel shows them.
+  const rows = c.is_primary ? db.prepare(`SELECT * FROM playlists WHERE user_id = ? AND visibility = 'public' AND kind = 'user' ORDER BY updated_at DESC`).all(c.user_id) : [];
   res.json(rows.map(playlistBrief));
 });
 
@@ -449,13 +522,15 @@ api.post('/channels/:id/subscribe', requireUser, (req, res) => {
   const c = findChannel(req.params.id);
   if (!c) return res.status(404).end();
   if (c.user_id === req.user.id) return res.status(400).json({ error: 'own_channel', message: "You can't subscribe to your own channel." });
+  if (c.status === 'suspended' && req.body.subscribed) return res.status(400).json({ error: 'suspended', message: 'This channel is suspended.' });
   if (req.body.subscribed) db.prepare('INSERT OR IGNORE INTO subscriptions (user_id, channel_id, created_at) VALUES (?,?,?)').run(req.user.id, c.id, now());
   else db.prepare('DELETE FROM subscriptions WHERE user_id = ? AND channel_id = ?').run(req.user.id, c.id);
+  channelChanged(c.id);
   res.json({ subscribed: !!req.body.subscribed, subscribers: subscriberCount(c.id) });
 });
 
 api.get('/subscriptions', requireUser, (req, res) => {
-  const rows = db.prepare(`SELECT c.id, c.handle, c.name, COALESCE(c.avatar, u.picture) AS avatar,
+  const rows = db.prepare(`SELECT c.id, c.handle, c.name, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS avatar,
       (SELECT MAX(published_at) FROM videos v WHERE v.channel_id = c.id AND ${PUBLIC}) AS last_upload,
       EXISTS(SELECT 1 FROM live_streams s WHERE s.channel_id = c.id AND s.status = 'live') AS is_live
     FROM subscriptions s JOIN channels c ON c.id = s.channel_id JOIN users u ON u.id = c.user_id
@@ -578,7 +653,7 @@ api.get('/playlists/:id', (req, res) => {
     items = db.prepare(`${VIDEO_SELECT} JOIN playlist_items i ON i.video_id = v.id WHERE i.playlist_id = ? AND v.status = 'ready'
       AND (v.visibility != 'private' OR c.user_id = ?) ORDER BY i.position`).all(p.id, req.user?.id ?? -1);
   }
-  const ownerChannel = db.prepare('SELECT handle, name FROM channels WHERE user_id = ?').get(owner.id);
+  const ownerChannel = db.prepare('SELECT handle, name FROM channels WHERE user_id = ? AND is_primary = 1').get(owner.id);
   res.json({
     ...playlistBrief({ ...p, id: p.id }), count: items.length, thumb: items[0]?.thumb || null,
     owner: { name: ownerChannel?.name || owner.name, handle: ownerChannel?.handle },
@@ -627,13 +702,15 @@ api.get('/studio/overview', requireUser, (req, res) => {
   const c = req.channel;
   const s = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(views),0) views, COALESCE(SUM(likes),0) likes, COALESCE(SUM(comment_count),0) comments FROM videos WHERE channel_id = ?').get(c.id);
   res.json({ subscribers: subscriberCount(c.id), videos: s.n, views: s.views, likes: s.likes, comments: s.comments,
-    channel: { id: c.id, handle: c.handle, name: c.name, description: c.description, avatar: c.avatar || req.user.picture, banner: c.banner, custom_avatar: !!c.avatar } });
+    channel: { id: c.id, handle: c.handle, name: c.name, description: c.description, avatar: c.avatar || (c.is_primary ? req.user.picture : null), banner: c.banner, custom_avatar: !!c.avatar } });
 });
 
 api.get('/studio/videos', requireUser, (req, res) => {
   const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? ORDER BY v.created_at DESC`).all(req.channel.id);
   res.json(rows.map((v) => ({ ...card(v), description: v.description, category: v.category, likes: v.likes, dislikes: v.dislikes, comment_count: v.comment_count,
-    progress: v.progress, error: v.error, created_at: v.created_at })));
+    progress: v.progress, error: v.error, created_at: v.created_at, removed_reason: v.removed_reason, members_tier: v.members_tier,
+    music: db.prepare('SELECT title, artist, album, year FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
+    subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ?').all(v.id) })));
 });
 
 api.get('/studio/live', requireUser, (req, res) => {
@@ -675,14 +752,20 @@ api.get('/live/:id', (req, res) => {
   const s = db.prepare(`${LIVE_SELECT} WHERE s.id = ?`).get(req.params.id);
   if (!s) return res.status(404).end();
   const uid = req.user?.id;
-  res.json({ ...liveCard(s), channel: { ...channelBrief(s), subscribers: subscriberCount(s.channel_id),
+  const ch = db.prepare('SELECT members_chat, user_id FROM channels WHERE id = ?').get(s.channel_id);
+  res.json({ ...liveCard(s), members_chat: !!ch.members_chat, can_chat: !ch.members_chat || ch.user_id === uid || !!memberLevel(uid, s.channel_id) || !!req.user?.is_admin,
+    channel: { ...channelBrief(s), subscribers: subscriberCount(s.channel_id),
     subscribed: !!(uid && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(uid, s.channel_id)) },
-  is_owner: req.channel?.id === s.channel_id });
+  is_owner: !!(req.user && s.ch_user === req.user.id) });
 });
 
 const CHAT_SELECT = `SELECT m.*, COALESCE(c.name, u.name) AS name, COALESCE(c.avatar, u.picture) AS avatar, c.handle, c.id AS cid
-  FROM live_chat m JOIN users u ON u.id = m.user_id LEFT JOIN channels c ON c.user_id = u.id`;
-const chatOut = (m, ownerChannel) => ({ id: m.id, text: m.text, created_at: m.created_at, author: { name: m.name, avatar: m.avatar, handle: m.handle, is_owner: m.cid === ownerChannel } });
+  FROM live_chat m JOIN users u ON u.id = m.user_id LEFT JOIN channels c ON c.user_id = u.id AND c.is_primary = 1`;
+const chatOut = (m, ownerChannel) => {
+  const owner = db.prepare('SELECT user_id FROM channels WHERE id = ?').get(ownerChannel);
+  return { id: m.id, text: m.text, created_at: m.created_at,
+    author: { name: m.name, avatar: m.avatar, handle: m.handle, is_owner: m.user_id === owner?.user_id, member: memberBadge(m.user_id, ownerChannel) } };
+};
 
 api.get('/live/:id/chat', (req, res) => {
   const s = db.prepare('SELECT * FROM live_streams WHERE id = ?').get(req.params.id);
@@ -703,6 +786,10 @@ api.post('/live/:id/chat', requireUser, (req, res) => {
   if (!s || s.status !== 'live') return res.status(400).json({ error: 'not_live', message: 'Chat is closed.' });
   const text = clean(req.body.text, 200);
   if (!text) return res.status(400).end();
+  const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(s.channel_id);
+  if (ch.members_chat && ch.user_id !== req.user.id && !memberLevel(req.user.id, ch.id) && !req.user.is_admin) {
+    return res.status(403).json({ error: 'members_chat', message: 'Members-only chat. Join this channel to chat.' });
+  }
   const k = `${s.id}:${req.user.id}`;
   if (now() - (lastChat.get(k) || 0) < 1000) return res.status(429).json({ error: 'slow_down', message: 'Slow down a little.' });
   lastChat.set(k, now());

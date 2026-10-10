@@ -32,6 +32,8 @@
 
 html, body { background: var(--bg); color: var(--fg); }
 body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* Subtitles, like YouTube's default caption style. */
+video::cue { background: rgba(8,8,8,.75); color: #fff; font-family: "Roboto", Arial, sans-serif; font-size: clamp(14px, 2.6vw, 28px); line-height: 1.35; }
 ::selection { background: rgba(180,156,255,.35); }
 .wm { font-family: var(--font-head); font-weight: 400; text-transform: uppercase; letter-spacing: .3em; }
 

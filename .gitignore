@@ -5,3 +5,4 @@ dist/
 *.log
 logs/
 scripts/run-service.cmd
+ADMIN_CREDENTIALS.txt

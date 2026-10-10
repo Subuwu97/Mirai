@@ -163,6 +163,7 @@ setInterval(() => {
 // ---------------------------------------------------------------- v3: passkeys, phone/SMS, app passwords
 addColumn('users', 'two_step', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'phone', 'TEXT');
+addColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'); // server administrator (Tsunami admin panel, etc.)
 addColumn('users', 'phone_verified', 'INTEGER NOT NULL DEFAULT 0');
 db.exec(`UPDATE users SET two_step = 1 WHERE totp_enabled = 1 AND two_step = 0`);
 

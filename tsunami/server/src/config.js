@@ -31,7 +31,7 @@ export const config = {
   ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
   videoEncoder: process.env.VIDEO_ENCODER || 'libx264', // e.g. h264_nvenc on an NVIDIA box
   transcodeConcurrency: Number(process.env.TRANSCODE_CONCURRENCY || 1),
-  maxRendition: Number(process.env.MAX_RENDITION || 1080),
+  maxRendition: Number(process.env.MAX_RENDITION || 2160), // up to 4K; lower it on slow CPUs
   shortsMaxSeconds: Number(process.env.SHORTS_MAX_SECONDS || 180),
   rtmpPort,
   rtmpPublicUrl: process.env.RTMP_PUBLIC_URL || `rtmp://${new URL(publicUrl).hostname}:${rtmpPort}/live`,

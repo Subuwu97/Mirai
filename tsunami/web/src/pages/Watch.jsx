@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Player from '../components/Player.jsx';
 import { VideoRow } from '../components/VideoCard.jsx';
-import { Avatar, Pill, Spinner, Empty, IconButton } from '../components/ui.jsx';
+import { Avatar, Pill, Spinner, Empty, IconButton, Menu } from '../components/ui.jsx';
 import { SubscribeButton, Comments, RichText, ShareDialog } from '../components/Social.jsx';
 import SaveDialog from '../components/SaveDialog.jsx';
+import { JoinButton, ReportDialog, Verified } from '../components/Membership.jsx';
 import Icon from '../components/Icons.jsx';
 import { api } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
@@ -14,11 +15,12 @@ function Actions({ v, setV, time }) {
   const { requireLogin, notify } = useApp();
   const [saveOpen, setSaveOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const rate = requireLogin(async (value) => {
     const next = v.me.rating === value ? 0 : value;
     setV((x) => ({ ...x, me: { ...x.me, rating: next }, likes: x.likes + (next === 1) - (x.me.rating === 1) }));
     const r = await api.post(`/videos/${v.id}/rate`, { value: next });
-    setV((x) => ({ ...x, likes: r.likes }));
+    setV((x) => ({ ...x, likes: r.likes, dislikes: r.dislikes }));
     if (next === 1) notify('Added to Liked videos');
   });
   return (
@@ -32,6 +34,11 @@ function Actions({ v, setV, time }) {
       </div>
       <Pill icon="share" onClick={() => setShareOpen(true)}>Share</Pill>
       <Pill icon="save" onClick={requireLogin(() => setSaveOpen(true))}>Save</Pill>
+      {!v.is_owner && (
+        <Menu width={200} trigger={({ toggle }) => <IconButton icon="more" label="More actions" size={36} className="bg-chip hover:bg-chip-hover shrink-0" onClick={toggle} />}
+          items={[{ label: 'Report', icon: 'flag', onClick: requireLogin(() => setReportOpen(true)) }]} />
+      )}
+      <ReportDialog open={reportOpen} onClose={() => setReportOpen(false)} videoId={v.id} />
       <SaveDialog open={saveOpen} onClose={() => setSaveOpen(false)} videoId={v.id} />
       <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} url={`${location.origin}/watch?v=${v.id}`} title={v.title} startAt={time} />
     </div>
@@ -45,11 +52,13 @@ function Description({ v, onSeek }) {
       <div className="font-medium">
         {open ? `${v.views.toLocaleString()} views` : views(v.views)} &nbsp;{open ? fullDate(v.published_at) : timeAgo(v.published_at)}
         &nbsp;<Link to={`/results?search_query=${encodeURIComponent(v.category)}`} className="text-fg2">#{v.category.replace(/\s|&/g, '')}</Link>
-        {v.visibility !== 'public' && <span className="ml-2 inline-flex items-center gap-1 text-fg2"><Icon name={v.visibility === 'private' ? 'lock' : 'link'} size={16} />{v.visibility}</span>}
+        {v.visibility !== 'public' && <span className="ml-2 inline-flex items-center gap-1 text-fg2"><Icon name={v.visibility === 'private' ? 'lock' : v.visibility === 'members' ? 'star' : 'link'} size={16} />{v.visibility === 'members' ? 'Members only' : v.visibility}</span>}
       </div>
       <div className={`whitespace-pre-wrap break-words mt-1 ${open ? '' : 'line-clamp-2'}`}>
         {v.description ? <RichText text={v.description} onSeek={onSeek} /> : <span className="text-fg2">No description has been added to this video.</span>}
       </div>
+      {open && v.music?.length > 0 && <MusicSection music={v.music} />}
+      {open && v.subtitles?.length > 0 && <p className="mt-4 text-xs text-fg2 flex items-center gap-1.5"><Icon name="cc" size={16} />Subtitles: {v.subtitles.map((t) => t.label).join(', ')}</p>}
       {open && (
         <div className="flex items-center gap-3 mt-6 mb-2">
           <Link to={`/@${v.channel.handle}`}><Avatar src={v.channel.avatar} name={v.channel.name} size={48} /></Link>
@@ -57,6 +66,69 @@ function Description({ v, onSeek }) {
         </div>
       )}
       <button type="button" className="font-medium mt-1" onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>{open ? 'Show less' : '...more'}</button>
+    </div>
+  );
+}
+
+/** "Music" section, like YouTube's: song, artist, album — from the file's tags or added by the creator. */
+function MusicSection({ music }) {
+  return (
+    <div className="mt-6" onClick={(e) => e.stopPropagation()}>
+      <h3 className="font-bold text-base">Music</h3>
+      <p className="text-xs text-fg2 mb-3">{music.length} song{music.length === 1 ? '' : 's'}</p>
+      <div className="flex flex-col gap-3">
+        {music.map((m, i) => (
+          <div key={i} className="flex items-center gap-3">
+            <span className="w-14 h-14 rounded-lg bg-gradient-to-br from-accent to-accent-2 grid place-items-center text-white shrink-0"><Icon name="music" size={28} /></span>
+            <div className="min-w-0 text-sm">
+              <div className="font-medium truncate">{m.title}</div>
+              {m.artist && <Link to={`/results?search_query=${encodeURIComponent(m.artist)}`} className="block text-fg2 truncate hover:text-fg">{m.artist}</Link>}
+              {(m.album || m.year) && <div className="text-xs text-fg2 truncate">{[m.album, m.year].filter(Boolean).join(' · ')}</div>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Live likes / views / comments / subscribers for everyone on the page (Server-Sent Events). */
+function useLiveStats(id, ready, setV) {
+  useEffect(() => {
+    if (!id || !ready || typeof EventSource === 'undefined') return;
+    const es = new EventSource(`/api/videos/${id}/live-stats`);
+    es.addEventListener('stats', (e) => {
+      const d = JSON.parse(e.data);
+      setV((x) => {
+        if (!x || x.id !== id) return x;
+        if (d.video_id) return { ...x, views: d.views, likes: d.likes, dislikes: d.dislikes, comment_count: d.comment_count };
+        if (d.channel_id === x.channel.id) return { ...x, channel: { ...x.channel, subscribers: d.subscribers, members: d.members } };
+        return x;
+      });
+    });
+    return () => es.close();
+  }, [id, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Members-only video the viewer hasn't joined for: what it is and how to get access. */
+function MembersOnly({ body, onJoined }) {
+  const { video, channel, tier } = body;
+  return (
+    <div className="max-w-[1100px] mx-auto px-4 sm:px-6 pt-6">
+      <div className="relative aspect-video rounded-xl overflow-hidden bg-black">
+        {video.thumb && <img src={video.thumb} alt="" className="absolute inset-0 w-full h-full object-cover blur-md opacity-50 scale-110" />}
+        <div className="absolute inset-0 grid place-items-center text-center text-white p-6">
+          <div className="flex flex-col items-center gap-3">
+            <span className="w-16 h-16 rounded-full bg-white/15 grid place-items-center"><Icon name="lock" size={34} /></span>
+            <h2 className="text-xl font-medium">Members-only content</h2>
+            <p className="text-sm text-white/75 max-w-md">Join {channel.name}{tier > 1 ? ` at level ${tier} or higher` : ''} to watch this video and get access to other members-only perks.</p>
+            <JoinButton channel={{ ...channel, memberships: true }} onChange={onJoined} className="bg-white text-black border-0 hover:bg-white/85" />
+          </div>
+        </div>
+      </div>
+      <h1 className="text-xl font-bold mt-3">{video.title}</h1>
+      <Link to={`/@${channel.handle}`} className="flex items-center gap-3 mt-3"><Avatar src={channel.avatar} name={channel.name} size={40} /><span className="font-medium">{channel.name}</span></Link>
+      {video.description && <p className="mt-3 text-sm text-fg2 whitespace-pre-wrap line-clamp-4">{video.description}</p>}
     </div>
   );
 }
@@ -87,7 +159,7 @@ export default function Watch() {
   const tParam = Number(params.get('t')) || 0;
   const nav = useNavigate();
   const { me } = useApp();
-  const { data, loading, error, setData: setV } = useFetch(id ? `/videos/${id}` : null);
+  const { data, loading, error, setData: setV, reload } = useFetch(id ? `/videos/${id}` : null);
   const related = useFetch(id ? `/videos/${id}/related` : null);
   const plData = useFetch(list ? `/playlists/${list}` : null);
   const [theater, setTheater] = useState(() => localStorage.getItem('tsu-theater') === '1');
@@ -101,6 +173,7 @@ export default function Watch() {
   useEffect(() => { localStorage.setItem('tsu-autoplay', autoplay ? '1' : '0'); }, [autoplay]);
   useEffect(() => { if (v) document.title = `${v.title} - Tsunami`; return () => { document.title = 'Tsunami'; }; }, [v]);
   useEffect(() => { window.scrollTo(0, 0); }, [id]);
+  useLiveStats(v?.id, v?.status === 'ready', setV);
 
   const nextVideo = useMemo(() => {
     if (plData.data) {
@@ -124,18 +197,20 @@ export default function Watch() {
 
   if (!id) return <Empty title="No video selected" />;
   if (loading && !v) return <div className="grid place-items-center h-[60vh]"><Spinner size={48} /></div>;
+  if (error?.body?.error === 'members_only') return <MembersOnly body={error.body} onJoined={reload} />;
   if (error || !v) return <Empty icon="eyeOff" title="This video isn't available anymore">It may have been removed, or set to private by its owner.</Empty>;
 
   const resume = tParam || (v.me.resume_at > 10 && v.me.resume_at < v.duration - 15 ? v.me.resume_at : 0);
 
   const player = v.status === 'ready' ? (
-    <Player key={v.id} src={v.hls} poster={v.thumb} startAt={resume} onProgress={onProgress} onPlay={onPlay}
+    <Player key={v.id} src={v.hls} poster={v.thumb} subtitles={v.subtitles} startAt={resume} onProgress={onProgress} onPlay={onPlay}
       onEnded={() => autoplay && goNext()} onNext={nextVideo ? goNext : undefined}
       theater={theater} onTheater={() => setTheater((t) => !t)}
       className={theater ? 'w-full h-[min(56.25vw,calc(100vh-169px))] max-h-[calc(100vh-169px)] min-h-[480px]' : 'w-full aspect-video sm:rounded-xl'} />
   ) : (
     <div className="aspect-video sm:rounded-xl bg-black text-white grid place-items-center text-center p-6">
-      {v.status === 'failed' ? <div><p className="text-lg">Processing failed</p><p className="text-sm text-white/60 mt-2">{v.error}</p></div>
+      {v.status === 'removed' ? <div><Icon name="block" size={48} className="mx-auto text-white/70" /><p className="text-lg mt-3">This video was removed by a Tsunami admin</p><p className="text-sm text-white/60 mt-2">{v.removed_reason}</p><p className="text-xs text-white/40 mt-4">Only you{v.me.is_admin ? ' and admins' : ''} can see this page.</p></div>
+        : v.status === 'failed' ? <div><p className="text-lg">Processing failed</p><p className="text-sm text-white/60 mt-2">{v.error}</p></div>
         : <div><Spinner size={48} /><p className="mt-4">Processing… {Math.round(v.progress)}%</p><p className="text-sm text-white/60">This video will be playable soon.</p></div>}
     </div>
   );
@@ -170,12 +245,15 @@ export default function Watch() {
               <div className="flex items-center gap-3 min-w-0">
                 <Link to={`/@${v.channel.handle}`}><Avatar src={v.channel.avatar} name={v.channel.name} size={40} /></Link>
                 <div className="min-w-0 mr-3">
-                  <Link to={`/@${v.channel.handle}`} className="block font-medium truncate">{v.channel.name}</Link>
+                  <Link to={`/@${v.channel.handle}`} className="flex items-center gap-1 font-medium truncate">{v.channel.name}{v.channel.verified && <Verified />}</Link>
                   <div className="text-xs text-fg2">{subs(v.channel.subscribers)}</div>
                 </div>
                 {v.is_owner
                   ? <Link to={`/studio/content?edit=${v.id}`} className="h-9 px-4 rounded-full bg-chip hover:bg-chip-hover text-sm font-medium grid place-items-center">Edit video</Link>
-                  : <SubscribeButton channel={v.channel} onChange={(r) => setV((x) => ({ ...x, channel: { ...x.channel, subscribed: r.subscribed, subscribers: r.subscribers } }))} />}
+                  : <div className="flex items-center gap-2">
+                    <JoinButton channel={v.channel} onChange={(r) => setV((x) => ({ ...x, channel: { ...x.channel, ...r } }))} />
+                    <SubscribeButton channel={v.channel} onChange={(r) => setV((x) => ({ ...x, channel: { ...x.channel, subscribed: r.subscribed, subscribers: r.subscribers } }))} />
+                  </div>}
               </div>
               <Actions v={v} setV={setV} time={time} />
             </div>

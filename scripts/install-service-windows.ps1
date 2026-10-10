@@ -57,7 +57,7 @@ $runAs = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -
 
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $runAs `
-  -Description 'Tsunami, Mirai Mail and Mirai Account servers' | Out-Null
+  -Description 'Mirai suite servers (Account, Tsunami, Mail, Minami Cloud, Photos, Calendar, Contacts)' | Out-Null
 
 # Firewall: read the ports actually configured in the .env files.
 function Get-EnvValue($file, $key, $default) {
@@ -68,11 +68,15 @@ function Get-EnvValue($file, $key, $default) {
   return $default
 }
 $mailEnv = Join-Path $Root 'mail\server\.env'
+$cloudEnv = Join-Path $Root 'cloud\server\.env'
+$calEnv = Join-Path $Root 'calendar\server\.env'
 $ports = @(
-  @{ Name = 'Mirai Web (Accounts, Tsunami, Mail)'; Ports = @(
+  @{ Name = 'Mirai Web (Accounts, Tsunami, Mail, Cloud, Photos, Calendar, Contacts)'; Ports = @(
       (Get-EnvValue (Join-Path $Root 'accounts\.env') 'PORT' 4000),
       (Get-EnvValue (Join-Path $Root 'tsunami\server\.env') 'PORT' 4100),
-      (Get-EnvValue $mailEnv 'PORT' 4200)) },
+      (Get-EnvValue $mailEnv 'PORT' 4200),
+      (Get-EnvValue $cloudEnv 'PORT' 4300), (Get-EnvValue $cloudEnv 'PHOTOS_PORT' 4400),
+      (Get-EnvValue $calEnv 'PORT' 4500), (Get-EnvValue $calEnv 'CONTACTS_PORT' 4600)) },
   @{ Name = 'Mirai RTMP (OBS)'; Ports = @(1935) },
   @{ Name = 'Mirai Mail (SMTP, IMAP)'; Ports = @(
       (Get-EnvValue $mailEnv 'SMTP_PORT' 2525), (Get-EnvValue $mailEnv 'SUBMISSION_PORT' 2587), (Get-EnvValue $mailEnv 'SUBMISSIONS_PORT' 1465),

@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import VideoCard, { Grid, ShortCard } from '../components/VideoCard.jsx';
 import { Avatar, Pill, Spinner, Empty, Modal } from '../components/ui.jsx';
 import { SubscribeButton, RichText } from '../components/Social.jsx';
+import { JoinButton, Verified } from '../components/Membership.jsx';
 import Icon from '../components/Icons.jsx';
 import { useFetch, usePaged } from '../lib/app.jsx';
 import { compact, subs, fullDate } from '../lib/format.js';
@@ -19,7 +20,7 @@ function VideosTab({ handle, tab }) {
       {tab === 'shorts'
         ? <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">{list.items.map((v) => <ShortCard key={v.id} v={v} />)}</div>
         : <Grid>{list.items.map((v) => <VideoCard key={v.id} v={v} showChannel={false} />)}</Grid>}
-      {!list.loading && !list.items.length && <p className="text-fg2 py-12 text-center">This channel has no {tab === 'live' ? 'past live streams' : tab} yet.</p>}
+      {!list.loading && !list.items.length && <p className="text-fg2 py-12 text-center">This channel has no {tab === 'live' ? 'past live streams' : tab === 'members' ? 'members-only videos' : tab} yet.</p>}
       <div ref={list.sentinel} className="h-10 grid place-items-center">{list.loading && <Spinner />}</div>
     </>
   );
@@ -97,6 +98,10 @@ export default function Channel() {
   if (!handle) return <NotFound />;
   if (loading && !c) return <div className="grid place-items-center h-[50vh]"><Spinner size={48} /></div>;
   if (!c) return <NotFound />;
+  if (c.suspended && !c.is_owner) {
+    return <Empty icon="block" title="This channel is unavailable">It was suspended by a Tsunami admin{c.status_reason ? `: ${c.status_reason}` : '.'}</Empty>;
+  }
+  const tabs = c.memberships || c.members_videos ? [...TABS.slice(0, 4), ['membership', 'Membership'], TABS[4]] : TABS;
 
   return (
     <div className="max-w-[1284px] mx-auto px-4 sm:px-6">
@@ -106,20 +111,24 @@ export default function Channel() {
         <div className="flex sm:block items-center gap-4">
           <Avatar src={c.avatar} name={c.name} size={72} className="sm:hidden" />
           <div className="min-w-0">
-            <h1 className="text-3xl sm:text-4xl font-bold">{c.name}</h1>
+            <h1 className="text-3xl sm:text-4xl font-bold flex items-center gap-2">{c.name}{c.verified && <Verified size={22} />}</h1>
+            {c.suspended && <p className="mt-2 text-sm text-red-500 flex items-center gap-1.5"><Icon name="block" size={18} />Suspended by an admin{c.status_reason ? `: ${c.status_reason}` : ''}. Only you can see this channel.</p>}
             <div className="text-sm text-fg2 mt-2"><span className="text-fg font-medium">@{c.handle}</span> · {subs(c.subscribers)} · {c.video_count} video{c.video_count === 1 ? '' : 's'}</div>
             <button type="button" onClick={() => setAbout(true)} className="text-sm text-fg2 mt-2 line-clamp-1 text-left max-w-xl">{c.description || 'More about this channel'} <span className="text-fg font-medium">...more</span></button>
             <div className="mt-3 flex gap-2">
               {c.is_owner ? (
                 <><Link to="/studio/customize" className="h-9 px-4 rounded-full bg-chip hover:bg-chip-hover text-sm font-medium grid place-items-center">Customize channel</Link>
                   <Link to="/studio/content" className="h-9 px-4 rounded-full bg-chip hover:bg-chip-hover text-sm font-medium grid place-items-center">Manage videos</Link></>
-              ) : <SubscribeButton channel={c} onChange={(r) => setData((x) => ({ ...x, subscribed: r.subscribed, subscribers: r.subscribers }))} />}
+              ) : <>
+                <SubscribeButton channel={c} onChange={(r) => setData((x) => ({ ...x, subscribed: r.subscribed, subscribers: r.subscribers }))} />
+                <JoinButton channel={c} onChange={(r) => setData((x) => ({ ...x, ...r }))} />
+              </>}
             </div>
           </div>
         </div>
       </div>
       <nav className="flex gap-6 border-b border-line overflow-x-auto no-scrollbar">
-        {TABS.map(([k, l]) => (
+        {tabs.map(([k, l]) => (
           <NavLink key={k} to={`/@${c.handle}${k ? `/${k}` : ''}`} end
             className={({ isActive }) => `h-12 grid place-items-center text-base font-medium whitespace-nowrap border-b-2 ${isActive ? 'border-fg' : 'border-transparent text-fg2 hover:border-fg2'}`}>{l}</NavLink>
         ))}
@@ -129,12 +138,25 @@ export default function Channel() {
       {tab === 'shorts' && <VideosTab handle={c.handle} tab="shorts" />}
       {tab === 'streams' && <VideosTab handle={c.handle} tab="live" />}
       {tab === 'playlists' && <PlaylistsTab handle={c.handle} />}
+      {tab === 'membership' && (
+        <>
+          {!c.member_level && !c.is_owner && c.memberships && (
+            <div className="mt-6 rounded-xl bg-chip p-5 flex flex-wrap items-center gap-4">
+              <Icon name="star" size={32} className="text-accent" />
+              <div className="flex-1 min-w-[200px]"><div className="font-medium">Join to unlock members-only videos</div><div className="text-sm text-fg2">{c.members.toLocaleString()} member{c.members === 1 ? '' : 's'} so far</div></div>
+              <JoinButton channel={c} onChange={(r) => setData((x) => ({ ...x, ...r }))} />
+            </div>
+          )}
+          <VideosTab handle={c.handle} tab="members" />
+        </>
+      )}
       <Modal open={about} onClose={() => setAbout(false)} title="About" width={560}>
         {c.description && <p className="whitespace-pre-wrap text-sm mb-6"><RichText text={c.description} /></p>}
         <h3 className="font-bold mb-3">Channel details</h3>
         <ul className="space-y-3 text-sm">
           <li className="flex gap-4"><Icon name="globe" />{location.origin}/@{c.handle}</li>
           <li className="flex gap-4"><Icon name="subs" />{c.subscribers.toLocaleString()} subscribers</li>
+          {c.memberships && <li className="flex gap-4"><Icon name="star" />{c.members.toLocaleString()} members</li>}
           <li className="flex gap-4"><Icon name="play" />{c.video_count.toLocaleString()} videos</li>
           <li className="flex gap-4"><Icon name="eye" />{c.total_views.toLocaleString()} views</li>
           <li className="flex gap-4"><Icon name="info" />Joined {fullDate(c.created_at)}</li>

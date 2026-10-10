@@ -5,8 +5,10 @@ import Icon from '../components/Icons.jsx';
 import { api, loginUrl, uploadWithProgress } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
 import { compact, fullDate, duration, timeAgo } from '../lib/format.js';
+import Subtitles from '../components/Subtitles.jsx';
+import Memberships from './StudioMemberships.jsx';
 
-const NAV = [['', 'Dashboard', 'dashboard'], ['content', 'Content', 'content'], ['customize', 'Customization', 'brush'], ['live', 'Go live', 'live']];
+const NAV = [['', 'Dashboard', 'dashboard'], ['content', 'Content', 'content'], ['memberships', 'Memberships', 'star'], ['customize', 'Customization', 'brush'], ['live', 'Go live', 'live']];
 
 function Stat({ label, value }) {
   return <div className="rounded-xl border border-line p-5"><div className="text-sm text-fg2">{label}</div><div className="text-3xl font-medium mt-1">{value}</div></div>;
@@ -49,12 +51,41 @@ function Dashboard() {
   );
 }
 
+/** Songs in the video ("Music" in the description): from the file's tags, or typed in. */
+function MusicEditor({ music, onChange }) {
+  const set = (i, k, x) => onChange(music.map((m, j) => (j === i ? { ...m, [k]: x } : m)));
+  return (
+    <div>
+      <h4 className="font-medium flex items-center gap-2"><Icon name="music" size={20} />Music in this video</h4>
+      <p className="text-xs text-fg2 mb-3">Shown in the description with the artist and album. Music uploads fill this in from their tags.</p>
+      <div className="space-y-2">
+        {music.map((m, i) => (
+          <div key={i} className="grid grid-cols-[1fr_1fr_1fr_70px_auto] gap-2 items-center">
+            <input value={m.title} onChange={(e) => set(i, 'title', e.target.value)} placeholder="Song" maxLength={200} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent min-w-0" />
+            <input value={m.artist} onChange={(e) => set(i, 'artist', e.target.value)} placeholder="Artist" maxLength={200} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent min-w-0" />
+            <input value={m.album} onChange={(e) => set(i, 'album', e.target.value)} placeholder="Album" maxLength={200} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent min-w-0" />
+            <input value={m.year} onChange={(e) => set(i, 'year', e.target.value.replace(/\D/g, ''))} placeholder="Year" maxLength={4} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent min-w-0" />
+            <IconButton icon="close" label="Remove song" size={32} iconSize={18} onClick={() => onChange(music.filter((_, j) => j !== i))} />
+          </div>
+        ))}
+      </div>
+      <Button variant="text" className="-ml-3 mt-1" onClick={() => onChange([...music, { title: '', artist: '', album: '', year: '' }])}><Icon name="add" size={20} />Add song</Button>
+    </div>
+  );
+}
+
 function EditVideo({ v, onClose, onSaved, categories }) {
-  const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short });
+  const { notify } = useApp();
+  const tiers = useFetch('/studio/memberships');
+  const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short,
+    members_tier: v.members_tier || 1, music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
   const [thumb, setThumb] = useState(v.thumb);
   const ref = useRef(null);
   const set = (k) => (x) => setF((s) => ({ ...s, [k]: x }));
-  const save = async () => { onSaved(await api.patch(`/videos/${v.id}`, f)); onClose(); };
+  const save = async () => {
+    try { onSaved(await api.patch(`/videos/${v.id}`, f)); onClose(); } catch (e) { notify(e.message); }
+  };
+  const activeTiers = (tiers.data?.tiers || []).filter((t) => t.active);
   const upThumb = async (file) => { const fd = new FormData(); fd.append('image', file); const r = await uploadWithProgress(`/videos/${v.id}/thumbnail`, fd); setThumb(r.thumb); };
   return (
     <Modal open onClose={onClose} title="Video details" width={860} footer={<><Button variant="tonal" onClick={onClose}>Cancel</Button><Button variant="accent" onClick={save}>Save</Button></>}>
@@ -62,11 +93,20 @@ function EditVideo({ v, onClose, onSaved, categories }) {
         <div className="flex-1 space-y-4">
           <Field label="Title" value={f.title} onChange={set('title')} max={100} />
           <Field label="Description" multiline rows={7} value={f.description} onChange={set('description')} max={5000} />
+          {v.status === 'removed' && <p className="rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-sm p-3 flex gap-2"><Icon name="block" size={20} />Removed by an admin: {v.removed_reason}. Viewers can't watch it.</p>}
           <div className="grid sm:grid-cols-3 gap-3">
-            <Select label="Visibility" value={f.visibility} onChange={set('visibility')} options={[{ value: 'public', label: 'Public' }, { value: 'unlisted', label: 'Unlisted' }, { value: 'private', label: 'Private' }]} />
+            <Select label="Visibility" value={f.visibility} onChange={set('visibility')} options={[{ value: 'public', label: 'Public' }, { value: 'unlisted', label: 'Unlisted' }, { value: 'private', label: 'Private' },
+              ...(activeTiers.length || v.visibility === 'members' ? [{ value: 'members', label: 'Members only' }] : [])]} />
             <Select label="Category" value={f.category} onChange={set('category')} options={categories} />
             <Select label="Format" value={f.is_short ? 'short' : 'video'} onChange={(x) => set('is_short')(x === 'short')} options={[{ value: 'video', label: 'Regular video' }, { value: 'short', label: 'Short' }]} />
           </div>
+          {f.visibility === 'members' && (
+            <Select label="Who can watch" value={String(f.members_tier)} onChange={(x) => set('members_tier')(Number(x))}
+              options={activeTiers.map((t) => ({ value: String(t.position), label: t.position === 1 ? `All members (${t.name} and up)` : `${t.name} and higher levels` }))} />
+          )}
+          {!activeTiers.length && tiers.data && <p className="text-xs text-fg2 -mt-2">Want members-only videos? <Link to="/studio/memberships" className="text-accent">Set up memberships</Link>.</p>}
+          <MusicEditor music={f.music} onChange={set('music')} />
+          <Subtitles videoId={v.id} />
         </div>
         <div className="md:w-[280px] space-y-3">
           <div className="aspect-video rounded-lg overflow-hidden bg-chip">{thumb && <img src={thumb} alt="" className="w-full h-full object-cover" />}</div>
@@ -129,10 +169,15 @@ function Content() {
                       <div className="text-xs text-fg2 line-clamp-1">{v.description || 'Add description'}</div>
                       {v.status === 'processing' && <div className="text-xs text-accent mt-1">Processing {Math.round(v.progress)}%</div>}
                       {v.status === 'failed' && <div className="text-xs text-red-500 mt-1" title={v.error}>Processing failed</div>}
+                      {v.status === 'removed' && <div className="text-xs text-red-500 mt-1" title={v.removed_reason}>Removed by an admin</div>}
+                      <div className="flex gap-2 mt-1 text-[11px] text-fg2">
+                        {v.subtitles?.length > 0 && <span className="inline-flex items-center gap-0.5"><Icon name="cc" size={14} />{v.subtitles.length}</span>}
+                        {v.music?.length > 0 && <span className="inline-flex items-center gap-0.5"><Icon name="music" size={14} />{v.music[0].artist || v.music[0].title}</span>}
+                      </div>
                     </div>
                   </div>
                 </td>
-                <td><span className="inline-flex items-center gap-1.5"><Icon name={v.visibility === 'public' ? 'eye' : v.visibility === 'unlisted' ? 'link' : 'lock'} size={18} />{v.visibility[0].toUpperCase() + v.visibility.slice(1)}</span></td>
+                <td><span className="inline-flex items-center gap-1.5"><Icon name={{ public: 'eye', unlisted: 'link', members: 'star' }[v.visibility] || 'lock'} size={18} />{v.visibility === 'members' ? 'Members' : v.visibility[0].toUpperCase() + v.visibility.slice(1)}</span></td>
                 <td className="text-fg2">{fullDate(v.published_at || v.created_at)}<div className="text-xs">{v.status === 'ready' ? 'Published' : 'Uploaded'}</div></td>
                 <td className="text-right">{v.views.toLocaleString()}</td>
                 <td className="text-right">{v.comment_count.toLocaleString()}</td>
@@ -154,7 +199,7 @@ function Content() {
 }
 
 function Customize() {
-  const { refreshMe, notify, cfg } = useApp();
+  const { refreshMe, notify, cfg, me } = useApp();
   const { data, reload } = useFetch('/studio/overview');
   const [f, setF] = useState(null);
   const [err, setErr] = useState('');
@@ -192,7 +237,7 @@ function Customize() {
         <div className="flex gap-6 items-center">
           <Avatar src={c.avatar} name={c.name} size={96} />
           <Button variant="text" onClick={() => av.current.click()}>Upload</Button>
-          {c.custom_avatar && <Button variant="text" onClick={() => img('avatar', null, true)}>Use account photo</Button>}
+          {c.custom_avatar && <Button variant="text" onClick={() => img('avatar', null, true)}>{me.channel?.is_primary === false ? 'Remove' : 'Use account photo'}</Button>}
           <input ref={av} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && img('avatar', e.target.files[0])} />
         </div>
       </section>
@@ -303,7 +348,7 @@ export default function Studio() {
       <aside className="hidden md:flex flex-col w-[255px] shrink-0 border-r border-line py-6">
         <div className="flex flex-col items-center gap-2 px-4 pb-6">
           <Link to={`/@${me.channel.handle}`}><Avatar src={me.channel.avatar} name={me.channel.name} size={112} /></Link>
-          <div className="text-sm text-fg2">Your channel</div>
+          <div className="text-sm text-fg2">{me.channel.is_primary ? 'Your channel' : 'Brand channel'}</div>
           <div className="font-medium text-center">{me.channel.name}</div>
         </div>
         {NAV.map(([k, l, icon]) => (
@@ -317,10 +362,16 @@ export default function Studio() {
         <div className="md:hidden flex gap-2 mb-6 overflow-x-auto no-scrollbar">
           {NAV.map(([k, l]) => <NavLink key={k} to={`/studio${k ? `/${k}` : ''}`} end className={({ isActive }) => `h-9 px-4 rounded-full text-sm font-medium grid place-items-center whitespace-nowrap ${isActive ? 'bg-fg text-bg' : 'bg-chip'}`}>{l}</NavLink>)}
         </div>
+        {me.channel.status === 'suspended' && (
+          <div className="mb-6 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 p-4 text-sm flex gap-3"><Icon name="block" />
+            <div><div className="font-medium">This channel is suspended</div>{me.channel.status_reason && <div>{me.channel.status_reason}</div>}<div className="text-fg2 mt-1">You can't upload or go live, and viewers can't see the channel, until an admin reinstates it.</div></div>
+          </div>
+        )}
         {section === '' && <Dashboard />}
         {section === 'content' && <Content />}
         {section === 'customize' && <Customize />}
         {section === 'live' && <GoLive />}
+        {section === 'memberships' && <Memberships />}
       </div>
     </div>
   );

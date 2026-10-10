@@ -4,6 +4,7 @@ import { Modal, Button, Field, Select, Spinner } from './ui.jsx';
 import Icon from './Icons.jsx';
 import { api, uploadWithProgress } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
+import Subtitles from './Subtitles.jsx';
 
 const VIS = [
   ['public', 'Public', 'Everyone can watch your video'],
@@ -63,6 +64,7 @@ export default function UploadDialog() {
   const [cloudOpen, setCloudOpen] = useState(false);
   const input = useRef(null);
   const thumbInput = useRef(null);
+  const fileTitle = useRef('');
 
   const reset = () => { setFile(null); setPct(0); setId(null); setStatus(null); setErr(''); setForm({ title: '', description: '', category: 'Entertainment', visibility: 'public', short: 'auto' }); };
   const close = () => { setUploadOpen(false); if (!file || id) setTimeout(reset, 300); };
@@ -71,6 +73,7 @@ export default function UploadDialog() {
     if (!f) return;
     setFile(f);
     const title = f.name.replace(/\.[^.]+$/, '').slice(0, 100);
+    fileTitle.current = title;
     setForm((x) => ({ ...x, title }));
     const fd = new FormData();
     fd.append('title', title);
@@ -86,7 +89,8 @@ export default function UploadDialog() {
   const startFromCloud = async (f) => {
     setCloudOpen(false);
     setFile({ name: f.name, cloud: true });
-    setForm((x) => ({ ...x, title: f.name.replace(/\.[^.]+$/, '').slice(0, 100) }));
+    fileTitle.current = f.name.replace(/\.[^.]+$/, '').slice(0, 100);
+    setForm((x) => ({ ...x, title: fileTitle.current }));
     try {
       const r = await api.post('/videos/from-cloud', { file_id: f.id });
       setPct(1); setId(r.id);
@@ -96,7 +100,12 @@ export default function UploadDialog() {
   useEffect(() => {
     if (!id) return;
     let alive = true;
-    const poll = () => api.get(`/videos/${id}/status`).then((s) => { if (!alive) return; setStatus(s); if (s.status === 'processing') setTimeout(poll, 2000); }).catch(() => {});
+    const poll = () => api.get(`/videos/${id}/status`).then((s) => {
+      if (!alive) return;
+      setStatus(s);
+      // Music uploads are renamed "Artist - Title" and filed under Music from their tags; keep that unless the title was edited.
+      setForm((f) => (f.title === fileTitle.current && s.title !== f.title ? { ...f, title: s.title, category: s.category } : f));
+      if (s.title !== fileTitle.current) fileTitle.current = s.title; if (s.status === 'processing') setTimeout(poll, 2000); }).catch(() => {});
     poll();
     return () => { alive = false; };
   }, [id]);
@@ -139,14 +148,14 @@ export default function UploadDialog() {
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
           onDrop={(e) => { e.preventDefault(); setDrag(false); start(e.dataTransfer.files[0]); }}>
           <button type="button" onClick={() => input.current.click()} className="w-34 h-34 w-[136px] h-[136px] rounded-full bg-chip grid place-items-center hover:bg-chip-hover"><Icon name="upload" size={64} className="text-fg2" /></button>
-          <p className="text-[15px]">Drag and drop video files to upload</p>
-          <p className="text-sm text-fg2">Your videos will be private until you publish them.<br />Vertical videos up to {Math.round((cfg.shortsMaxSeconds || 180) / 60)} minutes become Shorts automatically.</p>
+          <p className="text-[15px]">Drag and drop video or music files to upload</p>
+          <p className="text-sm text-fg2">Your videos will be private until you publish them.<br />Vertical videos up to {Math.round((cfg.shortsMaxSeconds || 180) / 60)} minutes become Shorts automatically.<br />Music (MP3, FLAC, M4A…) plays over its album art, with the artist shown in the description.</p>
           <div className="flex flex-wrap justify-center gap-3 mt-2">
             <Button variant="primary" onClick={() => input.current.click()}>Select files</Button>
             {cfg.cloud && <Button variant="tonal" onClick={() => setCloudOpen(true)}><Icon name="cloud" size={20} />Pick from {cfg.cloud.name}</Button>}
           </div>
           <CloudPicker open={cloudOpen} onPick={startFromCloud} onClose={() => setCloudOpen(false)} />
-          <input ref={input} type="file" accept="video/*,.mkv,.mov,.flv,.avi,.ts" hidden onChange={(e) => start(e.target.files[0])} />
+          <input ref={input} type="file" accept="video/*,audio/*,.mkv,.mov,.flv,.avi,.ts,.mp3,.m4a,.flac,.wav,.ogg,.opus" hidden onChange={(e) => start(e.target.files[0])} />
         </div>
       ) : (
         <div className="flex flex-col md:flex-row gap-6 py-2">
@@ -165,6 +174,7 @@ export default function UploadDialog() {
                 <input ref={thumbInput} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && uploadThumb(e.target.files[0])} />
               </div>
             </div>
+            {id && <Subtitles videoId={id} />}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Select label="Category" value={form.category} onChange={set('category')} options={cfg.categories || []} />
               <Select label="Format" value={form.short} onChange={set('short')} options={[{ value: 'auto', label: 'Detect automatically' }, { value: 'yes', label: 'Short' }, { value: 'no', label: 'Regular video' }]} />
@@ -174,7 +184,7 @@ export default function UploadDialog() {
               <div className="rounded-lg border border-line p-3 space-y-3">
                 {VIS.map(([k, l, d]) => (
                   <label key={k} className="flex gap-3 cursor-pointer">
-                    <input type="radio" name="vis" checked={form.visibility === k} onChange={() => set('visibility')(k)} className="mt-1 w-4 h-4 accent-[var(--color-accent)]" />
+                    <input type="radio" name="vis" checked={form.visibility === k} onChange={() => set('visibility')(k)} className="mt-1 w-4 h-4 accent-accent" />
                     <span><span className="block text-sm">{l}</span><span className="block text-xs text-fg2">{d}</span></span>
                   </label>
                 ))}

@@ -57,7 +57,7 @@ fi
 
 cat > "$UNIT" <<EOF
 [Unit]
-Description=Tsunami + Mirai Mail + Mirai Account
+Description=Mirai suite (Account, Tsunami, Mail, Minami Cloud, Photos, Calendar, Contacts)
 After=network-online.target
 Wants=network-online.target
 
@@ -92,7 +92,7 @@ echo "  Restart:  sudo systemctl restart ${SERVICE}"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo
   echo "ufw is active. To open the ports, run (skip any you don't use):"
-  echo "  sudo ufw allow 4000,4100,4200/tcp      # web apps (or only expose your reverse proxy's 80/443)"
+  echo "  sudo ufw allow 4000:4600/tcp           # web apps, WebDAV, CalDAV/CardDAV (or only expose your reverse proxy's 80/443)"
   echo "  sudo ufw allow 1935/tcp                # RTMP for OBS"
   echo "  sudo ufw allow 25,465,587,993,143/tcp  # mail (or 2525,1465,2587,1993,1143 without --standard-ports)"
 fi

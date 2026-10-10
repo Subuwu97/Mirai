@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import Player from '../components/Player.jsx';
 import { Avatar, Spinner, Empty, Button } from '../components/ui.jsx';
 import { SubscribeButton, RichText } from '../components/Social.jsx';
+import { MemberBadge } from '../components/Membership.jsx';
 import Icon from '../components/Icons.jsx';
 import { api, loginUrl } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
@@ -38,19 +39,22 @@ function Chat({ stream, live }) {
 
   return (
     <div className="flex flex-col h-full rounded-xl border border-line overflow-hidden">
-      <div className="h-12 px-4 flex items-center border-b border-line font-medium">{live ? 'Live chat' : 'Chat replay'}</div>
+      <div className="h-12 px-4 flex items-center justify-between border-b border-line font-medium">{live ? 'Live chat' : 'Chat replay'}
+        {stream.members_chat && <span className="flex items-center gap-1 text-xs text-fg2 font-normal"><Icon name="star" size={14} />Members-only mode</span>}</div>
       <div ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}
         className="flex-1 overflow-y-auto scroll-thin px-4 py-2 space-y-2 text-[13px]">
         {msgs.length === 0 && <p className="text-fg2 text-center py-8">Say hi in the chat 👋</p>}
         {msgs.map((m) => (
           <div key={m.id} className="flex gap-3 items-start">
             <Avatar src={m.author.avatar} name={m.author.name} size={24} />
-            <p className="min-w-0 break-words"><span className={`font-medium mr-2 ${m.author.is_owner ? 'bg-yellow-400 text-black rounded px-1' : 'text-fg2'}`}>{m.author.name}</span>{m.text}</p>
+            <p className="min-w-0 break-words"><span className={`font-medium mr-1 ${m.author.is_owner ? 'bg-yellow-400 text-black rounded px-1' : m.author.member ? 'text-[#2ba640]' : 'text-fg2'}`}>{m.author.name}</span>{m.author.member && <span className="mr-1 align-middle"><MemberBadge m={m.author.member} small /></span>}<span className="ml-1">{m.text}</span></p>
           </div>
         ))}
       </div>
       {live ? (
-        me.user ? (
+        me.user && !stream.can_chat ? (
+          <div className="border-t border-line p-3 text-center text-sm text-fg2">Only members can chat right now. <Link to={`/@${stream.channel.handle}`} className="text-accent">Join this channel</Link></div>
+        ) : me.user ? (
           <form onSubmit={send} className="border-t border-line p-3 flex gap-2 items-center">
             <Avatar src={me.channel?.avatar || me.user.picture} name={me.user.name} size={24} />
             <input value={text} onChange={(e) => setText(e.target.value)} maxLength={200} placeholder="Chat…" className="flex-1 bg-chip rounded-full px-4 h-9 outline-none text-sm" />

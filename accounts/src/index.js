@@ -456,7 +456,7 @@ function authenticateClient(req) {
 async function tokenResponse(user, client, scope, nonce, authTime) {
   const access_token = await signJwt({ scope, client_id: client.id, token_use: 'access' },
     { audience: [client.id, `${config.issuer}/userinfo`], subject: user.id, expiresIn: '1h' });
-  const id_token = await signJwt({ ...claimsFor(user, scope), nonce: nonce || undefined, auth_time: authTime, azp: client.id },
+  const id_token = await signJwt({ ...claimsFor(user, scope, client), nonce: nonce || undefined, auth_time: authTime, azp: client.id },
     { audience: client.id, subject: user.id, expiresIn: '1h' });
   const out = { token_type: 'Bearer', access_token, id_token, expires_in: 3600, scope };
   if (scope.split(' ').includes('offline_access') || client.first_party) {

@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon, { Logo } from './Icons.jsx';
 import { Avatar, IconButton, Menu, useClickOutside } from './ui.jsx';
 import { useApp } from '../lib/app.jsx';
-import { loginUrl } from '../lib/api.js';
+import { api, loginUrl } from '../lib/api.js';
 
 function AppsLauncher() {
   const { cfg } = useApp();
@@ -38,9 +38,15 @@ function AccountMenu() {
   const { me, cfg, theme, setTheme, setUploadOpen } = useApp();
   const nav = useNavigate();
   const [themeView, setThemeView] = useState(false);
+  const [channelsView, setChannelsView] = useState(false);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  useClickOutside(ref, () => { setOpen(false); setThemeView(false); }, open);
+  useClickOutside(ref, () => { setOpen(false); setThemeView(false); setChannelsView(false); }, open);
+  // Brand channels: work as another channel you own (uploads, Studio, live go to it).
+  const switchTo = async (c) => {
+    await api.post('/channel/switch', { channel_id: c.id });
+    window.location.href = location.pathname.startsWith('/studio') ? '/studio' : location.pathname + location.search;
+  };
   const go = (to) => { setOpen(false); nav(to); };
   const row = (icon, label, onClick, extra) => (
     <button type="button" onClick={onClick} className="w-full flex items-center gap-4 px-4 h-10 text-sm hover:bg-hover text-left">
@@ -50,11 +56,25 @@ function AccountMenu() {
   return (
     <div className="relative" ref={ref}>
       <button type="button" onClick={() => setOpen((o) => !o)} className="p-1 ml-1 rounded-full" aria-label="Account menu">
-        <Avatar src={me.channel?.avatar || me.user.picture} name={me.user.name} size={32} />
+        <Avatar src={me.channel ? me.channel.avatar : me.user.picture} name={me.channel?.name || me.user.name} size={32} />
       </button>
       {open && (
         <div className="absolute right-0 mt-1 w-[300px] rounded-xl bg-menu shadow-[0_4px_32px_rgba(0,0,0,.25)] py-2 z-50 max-h-[85vh] overflow-y-auto scroll-thin">
-          {themeView ? (
+          {channelsView ? (
+            <>
+              <div className="flex items-center gap-2 px-2 pb-2 border-b border-line">
+                <IconButton icon="back" label="Back" onClick={() => setChannelsView(false)} /><span>Switch channel</span>
+              </div>
+              <p className="text-xs text-fg2 px-4 py-3">{me.user.email}</p>
+              {me.channels.map((c) => (
+                <button key={c.id} type="button" onClick={() => switchTo(c)} className="w-full flex items-center gap-3 px-4 py-2 text-sm hover:bg-hover text-left">
+                  <Avatar src={c.avatar} name={c.name} size={36} />
+                  <span className="flex-1 min-w-0"><span className="block truncate">{c.name}</span><span className="block text-xs text-fg2 truncate">@{c.handle}{c.status === 'suspended' ? ' · suspended' : ''}</span></span>
+                  {me.channel?.id === c.id && <Icon name="check" />}
+                </button>
+              ))}
+            </>
+          ) : themeView ? (
             <>
               <div className="flex items-center gap-2 px-2 pb-2 border-b border-line">
                 <IconButton icon="back" label="Back" onClick={() => setThemeView(false)} /><span>Appearance</span>
@@ -69,20 +89,22 @@ function AccountMenu() {
           ) : (
             <>
               <div className="flex gap-4 px-4 pt-2 pb-3">
-                <Avatar src={me.channel?.avatar || me.user.picture} name={me.user.name} size={40} />
+                <Avatar src={me.channel ? me.channel.avatar : me.user.picture} name={me.channel?.name || me.user.name} size={40} />
                 <div className="min-w-0">
-                  <div className="font-medium truncate">{me.user.name}</div>
+                  <div className="font-medium truncate">{me.channel?.name || me.user.name}</div>
                   <div className="text-sm truncate">@{me.channel?.handle}</div>
                   <button type="button" onClick={() => go(`/@${me.channel?.handle}`)} className="text-sm text-accent mt-1">View your channel</button>
                 </div>
               </div>
               <hr className="border-line my-1" />
               <a href={`${cfg.accountsUrl}/myaccount`} className="w-full flex items-center gap-4 px-4 h-10 text-sm hover:bg-hover"><Icon name="manage" />Manage your Mirai Account</a>
+              {me.channels?.length > 1 && row('people', 'Switch channel', () => setChannelsView(true), <Icon name="chevronRight" />)}
               {row('switch', 'Switch account', () => { window.location.href = '/auth/login?switch=1&return=' + encodeURIComponent(location.pathname + location.search); })}
               {row('signout', 'Sign out', () => { window.location.href = '/auth/logout'; })}
               <hr className="border-line my-1" />
               {row('studio', 'Tsunami Studio', () => go('/studio'))}
               {row('upload', 'Upload video', () => { setOpen(false); setUploadOpen(true); })}
+              {me.user.is_admin && row('shield', 'Admin panel', () => go('/admin'))}
               <hr className="border-line my-1" />
               {row('theme', `Appearance: ${{ system: 'Device theme', dark: 'Dark', light: 'Light' }[theme]}`, () => setThemeView(true), <Icon name="chevronRight" />)}
               <div className="px-4 pt-2 text-[11px] text-fg2">Signed in as {me.user.email}</div>

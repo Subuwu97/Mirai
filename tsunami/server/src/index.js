@@ -3,9 +3,11 @@ import cookieParser from 'cookie-parser';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, MEDIA_DIR } from './config.js';
-import './db.js';
 import { session, authRouter } from './auth.js';
 import { api } from './api.js';
+import { extras } from './extras.js';
+import { admin } from './admin.js';
+import { db } from './db.js';
 import { resumePending } from './media.js';
 import { startLiveServer } from './live.js';
 
@@ -17,6 +19,9 @@ app.use(express.json({ limit: '256kb' }));
 
 // Original uploads, temp files and raw recordings are never served.
 app.use('/media', (req, res, next) => (/\/source\.[^/]*$|^\/(tmp|recordings)\//.test(req.path) ? res.status(404).end() : next()));
+// Videos an admin took down, and everything on a suspended channel, stop playing even from a saved link.
+const hidden = db.prepare(`SELECT 1 FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = ? AND (v.status = 'removed' OR c.status = 'suspended')`);
+app.use('/media/videos/:id', (req, res, next) => (hidden.get(req.params.id) ? res.status(404).end() : next()));
 // Media: HLS playlists/segments, thumbnails, channel art.
 app.use('/media', express.static(MEDIA_DIR, {
   fallthrough: false,
@@ -35,7 +40,14 @@ app.use('/media', express.static(MEDIA_DIR, {
 
 app.use(session);
 app.use(authRouter);
+app.use('/api/admin', admin);
+app.use('/api', extras);
 app.use('/api', api);
+app.use('/api', (err, req, res, next) => {
+  if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: err.code, message: 'That file is too large.' });
+  console.error(err);
+  res.status(500).json({ error: 'server_error', message: err.message });
+});
 
 // Built web app (npm run build in tsunami/web), with client-side routing fallback.
 if (fs.existsSync(path.join(config.webDist, 'index.html'))) {

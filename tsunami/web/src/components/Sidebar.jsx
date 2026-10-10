@@ -37,6 +37,7 @@ function Full({ subs }) {
       <Item to="/feed/history" icon="history" label="History" />
       <Item to="/feed/playlists" icon="playlists" label="Playlists" />
       {me.user && <Item to="/studio/content" icon="studio" label="Your videos" />}
+      {me.user?.is_admin && <Item to="/admin" icon="shield" label="Admin panel" />}
       <Item to="/playlist?list=WL" icon="clock" label="Watch later" />
       <Item to="/playlist?list=LL" icon="like" label="Liked videos" />
       <hr className="my-3 border-line" />

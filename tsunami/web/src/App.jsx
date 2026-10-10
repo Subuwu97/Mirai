@@ -10,13 +10,14 @@ import Shorts from './pages/Shorts.jsx';
 import Channel from './pages/Channel.jsx';
 import LiveWatch from './pages/LiveWatch.jsx';
 import Studio from './pages/Studio.jsx';
+import Admin from './pages/Admin.jsx';
 import NotFound from './pages/NotFound.jsx';
 import { Search, Subscriptions, Channels, You, History, Playlists, Playlist, LiveDirectory } from './pages/Feeds.jsx';
 
 function Shell() {
   const loc = useLocation();
   // Like YouTube: the watch and live pages use an overlay drawer instead of a persistent guide.
-  const overlay = loc.pathname === '/watch' || loc.pathname.startsWith('/live/') || loc.pathname.startsWith('/studio');
+  const overlay = loc.pathname === '/watch' || loc.pathname.startsWith('/live/') || loc.pathname.startsWith('/studio') || loc.pathname.startsWith('/admin');
   return (
     <div className="min-h-screen">
       <Header />
@@ -40,6 +41,8 @@ function Shell() {
             <Route path="/live/:id" element={<LiveWatch />} />
             <Route path="/studio" element={<Studio />} />
             <Route path="/studio/:section" element={<Studio />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/admin/:section" element={<Admin />} />
             <Route path="/:atHandle" element={<Channel />} />
             <Route path="/:atHandle/:tab" element={<Channel />} />
             <Route path="*" element={<NotFound />} />

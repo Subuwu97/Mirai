@@ -9,6 +9,7 @@ import { db, now, newId } from './db.js';
 import { enqueue, videoDir } from './media.js';
 
 const running = new Map();   // streamKey -> { streamId, proc, sessionId }
+let nms = null;
 const watchers = new Map();  // streamId -> Set<res>
 
 export const liveDir = (id) => path.join(MEDIA_DIR, 'live', id);
@@ -108,12 +109,24 @@ function stopFfmpeg(proc) {
   setTimeout(() => { if (proc.exitCode === null) proc.kill(); }, 8000).unref();
 }
 
+/** Admin: end a live stream now (drops the encoder's connection; the recording still becomes a video). */
+export function endStream(streamId) {
+  for (const [, r] of running) {
+    if (r.streamId !== streamId) continue;
+    try { nms?.getSession(r.sessionId)?.reject(); } catch { /* already gone */ }
+    stopFfmpeg(r.proc);
+    return true;
+  }
+  finishStream(streamId); // not running here (e.g. stale after a crash)
+  return false;
+}
+
 export function startLiveServer() {
   // Anything still marked live after a restart is over.
   for (const s of db.prepare(`SELECT id FROM live_streams WHERE status = 'live'`).all()) finishStream(s.id);
   if (!config.liveEnabled) return;
 
-  const nms = new NodeMediaServer({
+  nms = new NodeMediaServer({
     logType: 1,
     rtmp: { port: config.rtmpPort, chunk_size: 60000, gop_cache: true, ping: 30, ping_timeout: 60 },
   });
@@ -121,7 +134,7 @@ export function startLiveServer() {
   nms.on('prePublish', (id, streamPath) => {
     const [, app, key] = streamPath.split('/');
     const channel = app === 'live' && db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
-    if (!channel || running.has(key)) {
+    if (!channel || channel.status === 'suspended' || running.has(key)) {
       console.log(`[live] rejected publish to ${app}/${key ? key.slice(0, 8) + '…' : ''}`);
       nms.getSession(id)?.reject();
     }

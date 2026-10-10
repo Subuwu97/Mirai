@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS channels (
   id               TEXT PRIMARY KEY,
-  user_id          INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   handle           TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name             TEXT NOT NULL,
   description      TEXT NOT NULL DEFAULT '',
@@ -154,6 +154,99 @@ CREATE TABLE IF NOT EXISTS live_chat (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS live_chat_stream ON live_chat(stream_id, id);
+`);
+
+// ---------------------------------------------------------------- v2: admin, brand channels, reports, subtitles, music, memberships
+
+function addColumn(table, col, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+
+// Channels used to be one per account (user_id UNIQUE). Brand channels (created by an admin and handed to
+// an owner) need several per account, so the table is rebuilt once without that constraint.
+if (/user_id\s+INTEGER NOT NULL UNIQUE/.test(db.prepare(`SELECT sql FROM sqlite_master WHERE name = 'channels'`).get()?.sql || '')) {
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE channels_new (
+        id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        handle TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+        avatar TEXT, banner TEXT, stream_key TEXT NOT NULL UNIQUE, live_title TEXT NOT NULL DEFAULT '',
+        live_description TEXT NOT NULL DEFAULT '', live_category TEXT NOT NULL DEFAULT 'Gaming', created_at INTEGER NOT NULL
+      );
+      INSERT INTO channels_new SELECT id, user_id, handle, name, description, avatar, banner, stream_key, live_title, live_description, live_category, created_at FROM channels;
+      DROP TABLE channels;
+      ALTER TABLE channels_new RENAME TO channels;
+    `);
+  })();
+  db.pragma('foreign_keys = ON');
+}
+addColumn('channels', 'is_primary', 'INTEGER NOT NULL DEFAULT 1'); // the account's own channel (comments and chat appear as it)
+addColumn('channels', 'status', `TEXT NOT NULL DEFAULT 'active'`);  // active | suspended
+addColumn('channels', 'status_reason', 'TEXT');
+addColumn('channels', 'verified', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('channels', 'members_chat', 'INTEGER NOT NULL DEFAULT 0'); // members-only live chat
+addColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');         // from Mirai Account (mirai_admin claim)
+addColumn('users', 'active_channel', 'TEXT');                         // brand channel the person is working as
+addColumn('videos', 'removed_reason', 'TEXT');                        // set when an admin takes a video down
+addColumn('videos', 'members_tier', 'INTEGER');                       // members-only videos: lowest tier position allowed
+
+db.exec(`
+CREATE INDEX IF NOT EXISTS channels_user ON channels(user_id, is_primary);
+
+CREATE TABLE IF NOT EXISTS video_reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  video_id    TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  reason      TEXT NOT NULL,
+  details     TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'open',   -- open | resolved | dismissed
+  created_at  INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS reports_status ON video_reports(status, created_at);
+
+CREATE TABLE IF NOT EXISTS video_subtitles (
+  id         TEXT PRIMARY KEY,
+  video_id   TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  lang       TEXT NOT NULL,                  -- BCP 47, e.g. en, ja, pt-BR
+  label      TEXT NOT NULL,
+  source     TEXT NOT NULL DEFAULT 'upload', -- upload | embedded
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subtitles_video ON video_subtitles(video_id);
+
+-- "Music in this video": from the file's own tags, or entered by the creator.
+CREATE TABLE IF NOT EXISTS video_music (
+  video_id   TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  position   INTEGER NOT NULL,
+  title      TEXT NOT NULL,
+  artist     TEXT NOT NULL DEFAULT '',
+  album      TEXT NOT NULL DEFAULT '',
+  year       TEXT NOT NULL DEFAULT '',
+  source     TEXT NOT NULL DEFAULT 'manual',  -- tags | manual
+  PRIMARY KEY (video_id, position)
+);
+
+-- Channel memberships (YouTube "Join"): levels with perks, members, members-only videos and chat.
+CREATE TABLE IF NOT EXISTS membership_tiers (
+  id          TEXT PRIMARY KEY,
+  channel_id  TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  perks       TEXT NOT NULL DEFAULT '',
+  color       TEXT NOT NULL DEFAULT '#4b55c9',
+  position    INTEGER NOT NULL DEFAULT 1,      -- 1 = first level; higher levels include lower ones
+  price       TEXT NOT NULL DEFAULT '',        -- shown to viewers; this server doesn't take payments
+  active      INTEGER NOT NULL DEFAULT 1,
+  created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memberships (
+  channel_id  TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tier_id     TEXT NOT NULL REFERENCES membership_tiers(id) ON DELETE CASCADE,
+  joined_at   INTEGER NOT NULL,
+  PRIMARY KEY (channel_id, user_id)
+);
 `);
 
 export const now = () => Date.now();

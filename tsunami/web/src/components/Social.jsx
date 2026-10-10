@@ -5,12 +5,13 @@ import Icon from './Icons.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
 import { compact, timeAgo, linkify } from '../lib/format.js';
+import { MemberBadge } from './Membership.jsx';
 
 export function SubscribeButton({ channel, onChange, className = '' }) {
   const { me, requireLogin, notify } = useApp();
   const [sub, setSub] = useState(channel.subscribed);
   useEffect(() => setSub(channel.subscribed), [channel.subscribed, channel.id]);
-  if (me.channel?.id === channel.id) return null;
+  if (me.channels?.some((c) => c.id === channel.id)) return null;
   const click = requireLogin(async () => {
     const next = !sub;
     setSub(next);
@@ -104,6 +105,7 @@ function Comment({ c, video, onDelete, onSeek, onReplyAdded, onUpdate }) {
         {c.pinned && <div className="flex items-center gap-1 text-xs text-fg2 mb-1"><Icon name="pin" size={16} />Pinned by {video.channel.name}</div>}
         <div className="flex items-center gap-1 text-[13px]">
           <Link to={c.author.handle ? `/@${c.author.handle}` : '#'} className={`font-medium ${c.author.is_creator ? 'bg-chip-hover rounded-full px-2' : ''}`}>@{c.author.handle || c.author.name}</Link>
+          <MemberBadge m={c.author.member} />
           <span className="text-fg2 text-xs ml-1">{timeAgo(c.created_at)}{c.edited ? ' (edited)' : ''}</span>
         </div>
         {editing ? (
@@ -120,7 +122,7 @@ function Comment({ c, video, onDelete, onSeek, onReplyAdded, onUpdate }) {
           {c.hearted && <span className="relative mx-1" title={`♥ by ${video.channel.name}`}><Avatar src={video.channel.avatar} name={video.channel.name} size={18} /><Icon name="heart" size={12} className="absolute -right-1.5 -bottom-1 text-red-500" /></span>}
           <button type="button" onClick={requireLogin(() => setReplying(true))} className="h-8 px-3 rounded-full hover:bg-hover text-xs font-medium">Reply</button>
           <div className="flex-1" />
-          {(c.mine || video.is_owner) && (
+          {(c.mine || video.is_owner || video.me?.is_admin) && (
             <Menu width={200} trigger={({ toggle }) => <IconButton icon="more" label="Actions" size={32} iconSize={20} onClick={toggle} />}
               items={[
                 video.is_owner && !c.parent_id && { label: c.pinned ? 'Unpin' : 'Pin', icon: 'pin', onClick: () => patch({ pinned: !c.pinned }) },
@@ -161,6 +163,8 @@ export function Comments({ video, onSeek, compactHeader }) {
   const loading = useRef(false);
 
   useEffect(() => { setItems([]); setPage(0); setNext(0); }, [video.id, sort]);
+  // Live count from the watch page's stats stream.
+  useEffect(() => { setTotal(video.comment_count); }, [video.comment_count]);
   useEffect(() => {
     if (next === null || page !== next) return;
     loading.current = true;

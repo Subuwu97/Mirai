@@ -17,8 +17,14 @@ const verify = async (t) => (await jwtVerify(t, secret)).payload;
 
 const q = {
   user: db.prepare('SELECT * FROM users WHERE id = ?'),
-  channelOf: db.prepare('SELECT * FROM channels WHERE user_id = ?'),
+  channelOf: db.prepare('SELECT * FROM channels WHERE user_id = ? AND is_primary = 1'),
+  ownedChannel: db.prepare('SELECT * FROM channels WHERE id = ? AND user_id = ?'),
 };
+
+/** The channel someone is working as: a brand channel they switched to, or their own. */
+export function activeChannel(u) {
+  return (u.active_channel && q.ownedChannel.get(u.active_channel, u.id)) || q.channelOf.get(u.id);
+}
 
 /** Attaches req.user and req.channel when a valid session cookie is present. */
 export async function session(req, res, next) {
@@ -29,7 +35,7 @@ export async function session(req, res, next) {
       const u = q.user.get(p.uid);
       if (u && u.session_ver === p.sv) {
         req.user = u;
-        req.channel = q.channelOf.get(u.id);
+        req.channel = activeChannel(u);
         if (now() - u.last_sync > 15 * 60e3) syncProfile(u).catch(() => {});
       }
     } catch { /* expired or tampered */ }
@@ -39,6 +45,14 @@ export async function session(req, res, next) {
 
 export const requireUser = (req, res, next) =>
   req.user ? next() : res.status(401).json({ error: 'login_required', message: 'Sign in to do that.' });
+
+/** Server admins are marked in Mirai Account (node accounts/scripts/admin.js make-admin <name>). */
+export const requireAdmin = (req, res, next) =>
+  (req.user?.is_admin ? next() : res.status(req.user ? 403 : 401).json({ error: 'admin_only', message: 'Only server admins can do that.' }));
+
+/** Uploading and streaming are blocked while an admin has suspended the channel. */
+export const requireActiveChannel = (req, res, next) =>
+  (req.channel?.status === 'suspended' ? res.status(403).json({ error: 'suspended', message: `This channel is suspended${req.channel.status_reason ? `: ${req.channel.status_reason}` : ''}.` }) : next());
 
 async function tokenRequest(params) {
   const r = await fetch(`${config.accountsInternalUrl}/token`, {
@@ -60,7 +74,7 @@ async function verifyIdToken(idToken, nonce) {
   return payload;
 }
 
-function uniqueHandle(base) {
+export function uniqueHandle(base) {
   let h = String(base || 'user').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24) || 'user';
   if (h.length < 3) h = h.padEnd(3, '0');
   let candidate = h;
@@ -72,16 +86,17 @@ function upsertUser(claims, refreshToken) {
   const t = now();
   let u = db.prepare('SELECT * FROM users WHERE sub = ?').get(claims.sub);
   const name = claims.name || claims.preferred_username || 'Tsunami user';
+  const admin = claims.mirai_admin ? 1 : 0;
   if (u) {
-    db.prepare('UPDATE users SET email = ?, name = ?, picture = ?, refresh_token = COALESCE(?, refresh_token), last_sync = ? WHERE id = ?')
-      .run(claims.email || null, name, claims.picture || null, refreshToken || null, t, u.id);
+    db.prepare('UPDATE users SET email = ?, name = ?, picture = ?, refresh_token = COALESCE(?, refresh_token), last_sync = ?, is_admin = ? WHERE id = ?')
+      .run(claims.email || null, name, claims.picture || null, refreshToken || null, t, admin, u.id);
   } else {
-    const info = db.prepare('INSERT INTO users (sub, email, name, picture, refresh_token, last_sync, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(claims.sub, claims.email || null, name, claims.picture || null, refreshToken || null, t, t);
+    const info = db.prepare('INSERT INTO users (sub, email, name, picture, refresh_token, last_sync, is_admin, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(claims.sub, claims.email || null, name, claims.picture || null, refreshToken || null, t, admin, t);
     u = { id: info.lastInsertRowid };
   }
   if (!q.channelOf.get(u.id)) {
-    db.prepare('INSERT INTO channels (id, user_id, handle, name, stream_key, created_at) VALUES (?,?,?,?,?,?)')
+    db.prepare('INSERT INTO channels (id, user_id, handle, name, stream_key, is_primary, created_at) VALUES (?,?,?,?,?,1,?)')
       .run(newChannelId(), u.id, uniqueHandle(claims.preferred_username || claims.email?.split('@')[0]), name, newStreamKey(), t);
   }
   return q.user.get(u.id);

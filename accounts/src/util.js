@@ -24,8 +24,8 @@ export const fullName = (u) => [u.first_name, u.last_name].filter(Boolean).join(
 export const emailOf = (u) => `${u.username}@${config.emailDomain}`;
 export const pictureOf = (u) => `${config.issuer}/u/${u.id}/avatar?v=${u.updated_at}`;
 
-// Claims released to apps, filtered by granted scope.
-export function claimsFor(user, scope) {
+// Claims released to apps, filtered by granted scope. First-party apps also learn whether the person is a server admin.
+export function claimsFor(user, scope, client) {
   const scopes = new Set(String(scope || '').split(/\s+/));
   const c = { sub: user.id };
   if (scopes.has('profile')) {
@@ -42,6 +42,7 @@ export function claimsFor(user, scope) {
     c.email = emailOf(user);
     c.email_verified = true;
   }
+  if (client?.first_party && scopes.has('profile')) c.mirai_admin = !!user.is_admin;
   return c;
 }
 
