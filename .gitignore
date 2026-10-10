@@ -1,0 +1,7 @@
+node_modules/
+data/
+dist/
+.env
+*.log
+logs/
+scripts/run-service.cmd

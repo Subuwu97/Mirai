@@ -1,0 +1,17 @@
+{
+  "name": "tsunami-suite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tsunami (YouTube-style video), Mirai Mail (Gmail-style email) and Mirai Account (Google-style single sign-on)",
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "concurrently -k -n accounts,tsunami,mail -c magenta,cyan,yellow \"npm --prefix accounts start\" \"npm --prefix tsunami/server start\" \"npm --prefix mail/server start\"",
+    "dev": "concurrently -k -n accounts,api,web,mail,mailweb -c magenta,cyan,green,yellow,blue \"npm --prefix accounts run dev\" \"npm --prefix tsunami/server run dev\" \"npm --prefix tsunami/web run dev\" \"npm --prefix mail/server run dev\" \"npm --prefix mail/web run dev\"",
+    "build": "npm --prefix tsunami/web run build && npm --prefix mail/web run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "selfsigned": "^5.5.0"
+  }
+}
