@@ -1,0 +1,22 @@
+{
+  "name": "minami-cloud-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minami Cloud (Drive-style file storage with sharing links, previews and WebDAV) and Mirai Photos, signed in through Mirai Account",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "better-sqlite3": "^12.0.0",
+    "cities.json": "^1.1.65",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.5",
+    "exifr": "^7.1.3",
+    "express": "^4.21.2",
+    "jose": "^5.9.6"
+  }
+}

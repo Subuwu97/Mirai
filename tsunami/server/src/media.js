@@ -1,23 +1,11 @@
 // ffprobe / ffmpeg: probing uploads, adaptive HLS transcoding, thumbnails, and the job queue.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, MEDIA_DIR } from './config.js';
 import { db, now } from './db.js';
+import { run, makeThumb as ffThumb } from '../../../shared/media.js';
 
 export const videoDir = (id) => path.join(MEDIA_DIR, 'videos', id);
-
-function run(cmd, args, { onStdout } = {}) {
-  return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    let out = '';
-    let err = '';
-    p.stdout.on('data', (d) => { out += d; onStdout?.(String(d)); });
-    p.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
-    p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`${path.basename(cmd)} exited ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`))));
-  });
-}
 
 export async function probe(file) {
   const out = await run(config.ffprobe, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]);
@@ -45,10 +33,7 @@ export function renditionsFor(width, height) {
   return r.slice(0, 4);
 }
 
-async function makeThumb(src, dest, at) {
-  await run(config.ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, at)), '-i', src,
-    '-frames:v', '1', '-vf', "scale='min(1280,iw)':-2", '-q:v', '3', dest]);
-}
+const makeThumb = (src, dest, at) => ffThumb(config.ffmpeg, src, dest, { at: Math.max(0, at), maxWidth: 1280 });
 
 async function transcode(video) {
   const dir = videoDir(video.id);
