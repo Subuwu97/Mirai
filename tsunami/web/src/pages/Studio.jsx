@@ -1,0 +1,327 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom';
+import { Avatar, Button, Field, Modal, Select, Spinner, IconButton } from '../components/ui.jsx';
+import Icon from '../components/Icons.jsx';
+import { api, loginUrl, uploadWithProgress } from '../lib/api.js';
+import { useApp, useFetch } from '../lib/app.jsx';
+import { compact, fullDate, duration, timeAgo } from '../lib/format.js';
+
+const NAV = [['', 'Dashboard', 'dashboard'], ['content', 'Content', 'content'], ['customize', 'Customization', 'brush'], ['live', 'Go live', 'live']];
+
+function Stat({ label, value }) {
+  return <div className="rounded-xl border border-line p-5"><div className="text-sm text-fg2">{label}</div><div className="text-3xl font-medium mt-1">{value}</div></div>;
+}
+
+function Dashboard() {
+  const { setUploadOpen } = useApp();
+  const o = useFetch('/studio/overview');
+  const vids = useFetch('/studio/videos');
+  if (!o.data) return <Spinner />;
+  const top = [...(vids.data || [])].filter((v) => v.status === 'ready').sort((a, b) => b.views - a.views).slice(0, 5);
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-medium">Channel dashboard</h1>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Stat label="Subscribers" value={compact(o.data.subscribers)} />
+        <Stat label="Views" value={compact(o.data.views)} />
+        <Stat label="Likes" value={compact(o.data.likes)} />
+        <Stat label="Videos" value={o.data.videos} />
+      </div>
+      <div className="grid lg:grid-cols-2 gap-6">
+        <div className="rounded-xl border border-line p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[260px]">
+          <Icon name="upload" size={72} className="text-fg2" />
+          <p className="text-sm text-fg2 max-w-xs">Want to see metrics on your recent video? Upload and publish a video to get started.</p>
+          <Button variant="accent" onClick={() => setUploadOpen(true)}>Upload videos</Button>
+        </div>
+        <div className="rounded-xl border border-line p-6">
+          <h2 className="font-medium mb-4">Top videos</h2>
+          {top.map((v) => (
+            <Link key={v.id} to={`/watch?v=${v.id}`} className="flex items-center gap-3 py-2">
+              <img src={v.thumb} alt="" className="w-24 aspect-video object-cover rounded bg-chip" />
+              <span className="flex-1 text-sm line-clamp-2">{v.title}</span>
+              <span className="text-sm text-fg2">{compact(v.views)} views</span>
+            </Link>
+          ))}
+          {!top.length && <p className="text-sm text-fg2">No published videos yet.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EditVideo({ v, onClose, onSaved, categories }) {
+  const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short });
+  const [thumb, setThumb] = useState(v.thumb);
+  const ref = useRef(null);
+  const set = (k) => (x) => setF((s) => ({ ...s, [k]: x }));
+  const save = async () => { onSaved(await api.patch(`/videos/${v.id}`, f)); onClose(); };
+  const upThumb = async (file) => { const fd = new FormData(); fd.append('image', file); const r = await uploadWithProgress(`/videos/${v.id}/thumbnail`, fd); setThumb(r.thumb); };
+  return (
+    <Modal open onClose={onClose} title="Video details" width={860} footer={<><Button variant="tonal" onClick={onClose}>Cancel</Button><Button variant="accent" onClick={save}>Save</Button></>}>
+      <div className="flex flex-col md:flex-row gap-6">
+        <div className="flex-1 space-y-4">
+          <Field label="Title" value={f.title} onChange={set('title')} max={100} />
+          <Field label="Description" multiline rows={7} value={f.description} onChange={set('description')} max={5000} />
+          <div className="grid sm:grid-cols-3 gap-3">
+            <Select label="Visibility" value={f.visibility} onChange={set('visibility')} options={[{ value: 'public', label: 'Public' }, { value: 'unlisted', label: 'Unlisted' }, { value: 'private', label: 'Private' }]} />
+            <Select label="Category" value={f.category} onChange={set('category')} options={categories} />
+            <Select label="Format" value={f.is_short ? 'short' : 'video'} onChange={(x) => set('is_short')(x === 'short')} options={[{ value: 'video', label: 'Regular video' }, { value: 'short', label: 'Short' }]} />
+          </div>
+        </div>
+        <div className="md:w-[280px] space-y-3">
+          <div className="aspect-video rounded-lg overflow-hidden bg-chip">{thumb && <img src={thumb} alt="" className="w-full h-full object-cover" />}</div>
+          <Button variant="tonal" onClick={() => ref.current.click()}><Icon name="image" size={20} />Change thumbnail</Button>
+          <input ref={ref} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && upThumb(e.target.files[0])} />
+          <div className="text-xs text-fg2">Link: <Link to={`/watch?v=${v.id}`} className="text-accent break-all">/watch?v={v.id}</Link></div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function Content() {
+  const { cfg, notify, setUploadOpen, uploadOpen } = useApp();
+  const [params, setParams] = useSearchParams();
+  const { data, setData, reload } = useFetch('/studio/videos');
+  const [tab, setTab] = useState('videos');
+  const editId = params.get('edit');
+  const editing = data?.find((v) => v.id === editId);
+
+  useEffect(() => { if (!uploadOpen) reload(); }, [uploadOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!data?.some((v) => v.status === 'processing')) return;
+    const t = setTimeout(reload, 3000);
+    return () => clearTimeout(t);
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const del = async (v) => {
+    if (!confirm(`Permanently delete "${v.title}"? This can't be undone.`)) return;
+    await api.del(`/videos/${v.id}`);
+    setData((xs) => xs.filter((x) => x.id !== v.id));
+    notify('Video deleted');
+  };
+  const rows = (data || []).filter((v) => (tab === 'shorts' ? v.is_short : tab === 'live' ? v.was_live : !v.is_short && !v.was_live));
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-4"><h1 className="text-2xl font-medium">Channel content</h1><Button variant="accent" onClick={() => setUploadOpen(true)}><Icon name="upload" size={20} />Upload</Button></div>
+      <div className="flex gap-6 border-b border-line mb-2">
+        {[['videos', 'Videos'], ['shorts', 'Shorts'], ['live', 'Live']].map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} className={`h-12 border-b-2 font-medium ${tab === k ? 'border-accent text-accent' : 'border-transparent text-fg2'}`}>{l}</button>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[860px]">
+          <thead className="text-left text-fg2 text-xs border-b border-line">
+            <tr><th className="py-3 font-medium">Video</th><th className="font-medium">Visibility</th><th className="font-medium">Date</th><th className="font-medium text-right">Views</th><th className="font-medium text-right">Comments</th><th className="font-medium text-right pr-2">Likes</th><th /></tr>
+          </thead>
+          <tbody>
+            {rows.map((v) => (
+              <tr key={v.id} className="border-b border-line hover:bg-hover group">
+                <td className="py-3 pr-4">
+                  <div className="flex gap-4 items-center">
+                    <div className="relative w-[120px] aspect-video rounded overflow-hidden bg-chip shrink-0">
+                      {v.thumb && <img src={v.thumb} alt="" className="w-full h-full object-cover" />}
+                      {v.duration > 0 && <span className="absolute right-1 bottom-1 bg-black/80 text-white text-[10px] px-1 rounded">{duration(v.duration)}</span>}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-medium line-clamp-1">{v.title}</div>
+                      <div className="text-xs text-fg2 line-clamp-1">{v.description || 'Add description'}</div>
+                      {v.status === 'processing' && <div className="text-xs text-accent mt-1">Processing {Math.round(v.progress)}%</div>}
+                      {v.status === 'failed' && <div className="text-xs text-red-500 mt-1" title={v.error}>Processing failed</div>}
+                    </div>
+                  </div>
+                </td>
+                <td><span className="inline-flex items-center gap-1.5"><Icon name={v.visibility === 'public' ? 'eye' : v.visibility === 'unlisted' ? 'link' : 'lock'} size={18} />{v.visibility[0].toUpperCase() + v.visibility.slice(1)}</span></td>
+                <td className="text-fg2">{fullDate(v.published_at || v.created_at)}<div className="text-xs">{v.status === 'ready' ? 'Published' : 'Uploaded'}</div></td>
+                <td className="text-right">{v.views.toLocaleString()}</td>
+                <td className="text-right">{v.comment_count.toLocaleString()}</td>
+                <td className="text-right pr-2">{v.likes.toLocaleString()}</td>
+                <td><div className="flex justify-end">
+                  <IconButton icon="edit" label="Details" size={36} iconSize={20} onClick={() => setParams({ edit: v.id })} />
+                  <Link to={`/watch?v=${v.id}`} className="inline-grid w-9 h-9 place-items-center rounded-full hover:bg-hover" title="View on Tsunami"><Icon name="play" size={20} /></Link>
+                  <IconButton icon="trash" label="Delete" size={36} iconSize={20} onClick={() => del(v)} />
+                </div></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {data && !rows.length && <p className="text-center text-fg2 py-16">No content available</p>}
+      </div>
+      {editing && <EditVideo v={editing} categories={cfg.categories || []} onClose={() => setParams({})} onSaved={(u) => setData((xs) => xs.map((x) => (x.id === u.id ? { ...x, ...u } : x)))} />}
+    </div>
+  );
+}
+
+function Customize() {
+  const { refreshMe, notify, cfg } = useApp();
+  const { data, reload } = useFetch('/studio/overview');
+  const [f, setF] = useState(null);
+  const [err, setErr] = useState('');
+  const av = useRef(null);
+  const bn = useRef(null);
+  useEffect(() => { if (data) setF({ name: data.channel.name, handle: data.channel.handle, description: data.channel.description }); }, [data]);
+  if (!data || !f) return <Spinner />;
+  const c = data.channel;
+  const save = async () => {
+    try { await api.patch('/channel', f); setErr(''); notify('Channel updated'); refreshMe(); reload(); } catch (e) { setErr(e.message); }
+  };
+  const img = async (kind, file, remove) => {
+    const fd = new FormData();
+    if (remove) fd.append('remove', '1'); else fd.append('image', file);
+    await uploadWithProgress(`/channel/${kind}`, fd);
+    reload(); refreshMe();
+  };
+  return (
+    <div className="max-w-3xl space-y-8">
+      <div className="flex items-center justify-between"><h1 className="text-2xl font-medium">Channel customization</h1>
+        <div className="flex gap-2"><Link to={`/@${c.handle}`}><Button variant="text">View channel</Button></Link><Button variant="accent" onClick={save}>Publish</Button></div></div>
+      <section>
+        <h2 className="font-medium">Banner image</h2>
+        <p className="text-sm text-fg2 mb-3">Appears across the top of your channel. Use at least 2048 × 1152 px.</p>
+        <div className="flex gap-6 items-center">
+          <div className="w-72 aspect-[6.2/1] rounded-lg bg-chip overflow-hidden">{c.banner && <img src={c.banner} alt="" className="w-full h-full object-cover" />}</div>
+          <Button variant="text" onClick={() => bn.current.click()}>{c.banner ? 'Change' : 'Upload'}</Button>
+          {c.banner && <Button variant="text" onClick={() => img('banner', null, true)}>Remove</Button>}
+          <input ref={bn} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && img('banner', e.target.files[0])} />
+        </div>
+      </section>
+      <section>
+        <h2 className="font-medium">Picture</h2>
+        <p className="text-sm text-fg2 mb-3">By default your channel uses your Mirai Account photo. <a href={`${cfg.accountsUrl}/myaccount/personal-info`} className="text-accent">Change it there</a> to update every app, or upload one just for Tsunami.</p>
+        <div className="flex gap-6 items-center">
+          <Avatar src={c.avatar} name={c.name} size={96} />
+          <Button variant="text" onClick={() => av.current.click()}>Upload</Button>
+          {c.custom_avatar && <Button variant="text" onClick={() => img('avatar', null, true)}>Use account photo</Button>}
+          <input ref={av} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && img('avatar', e.target.files[0])} />
+        </div>
+      </section>
+      <section className="space-y-4">
+        <h2 className="font-medium">Basic info</h2>
+        <Field label="Name" value={f.name} onChange={(name) => setF((x) => ({ ...x, name }))} max={60} />
+        <Field label="Handle" value={f.handle} onChange={(handle) => setF((x) => ({ ...x, handle }))} max={30} />
+        <p className="text-xs text-fg2 -mt-2">{location.origin}/@{f.handle}</p>
+        <Field label="Description" multiline rows={5} value={f.description} onChange={(description) => setF((x) => ({ ...x, description }))} max={1000} />
+        {err && <p className="text-sm text-red-500">{err}</p>}
+      </section>
+    </div>
+  );
+}
+
+function GoLive() {
+  const { cfg, notify } = useApp();
+  const { data, setData, reload } = useFetch('/studio/live');
+  const [show, setShow] = useState(false);
+  const [f, setF] = useState(null);
+  useEffect(() => { if (data && !f) setF({ title: data.title, description: data.description, category: data.category }); }, [data, f]);
+  useEffect(() => { const t = setInterval(reload, 5000); return () => clearInterval(t); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!data || !f) return <Spinner />;
+  if (!data.enabled) return <p className="text-fg2">Live streaming is turned off on this server (LIVE_ENABLED=false).</p>;
+  const copy = (t, what) => { navigator.clipboard?.writeText(t); notify(`${what} copied`); };
+  const save = async () => { await api.patch('/studio/live', f); notify('Stream details saved'); };
+  const resetKey = async () => { if (!confirm('Reset your stream key? You will need to paste the new key into OBS.')) return; const r = await api.post('/studio/live/reset-key'); setData((d) => ({ ...d, stream_key: r.stream_key })); notify('Stream key reset'); };
+  const cur = data.current;
+  return (
+    <div className="space-y-6 max-w-5xl">
+      <h1 className="text-2xl font-medium">Go live</h1>
+      <div className="grid lg:grid-cols-[1fr_380px] gap-6">
+        <div className="rounded-xl overflow-hidden bg-black aspect-video grid place-items-center text-white text-center relative">
+          {cur ? (
+            <>
+              {cur.thumb && <img src={cur.thumb} alt="" className="absolute inset-0 w-full h-full object-cover opacity-60" />}
+              <div className="relative">
+                <span className="inline-flex items-center gap-2 bg-live px-3 py-1 rounded text-sm font-medium"><span className="w-2 h-2 rounded-full bg-white live-dot" />LIVE</span>
+                <p className="mt-3 text-lg">{compact(cur.viewers)} watching · started {timeAgo(cur.started_at)}</p>
+                <Link to={`/live/${cur.id}`} className="inline-block mt-4"><Button variant="accent">Open watch page</Button></Link>
+              </div>
+            </>
+          ) : (
+            <div className="px-6">
+              <Icon name="live" size={56} className="mx-auto text-white/50" />
+              <p className="mt-3 text-lg">Connect streaming software to go live</p>
+              <p className="text-sm text-white/60 mt-1">Viewers will be able to find your stream once you go live. Stream ends when your encoder disconnects; a recording is saved to your channel.</p>
+            </div>
+          )}
+        </div>
+        <div className="rounded-xl border border-line p-5 space-y-4">
+          <h2 className="font-medium">Stream settings</h2>
+          <div>
+            <div className="text-xs text-fg2 mb-1">Server URL</div>
+            <div className="flex items-center gap-2"><code className="flex-1 bg-chip rounded px-3 py-2 text-xs break-all">{data.rtmp_url}</code><IconButton icon="copy" label="Copy" size={36} iconSize={18} onClick={() => copy(data.rtmp_url, 'Server URL')} /></div>
+          </div>
+          <div>
+            <div className="text-xs text-fg2 mb-1">Stream key (keep this secret)</div>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 bg-chip rounded px-3 py-2 text-xs break-all">{show ? data.stream_key : '•'.repeat(28)}</code>
+              <IconButton icon={show ? 'eyeOff' : 'eye'} label={show ? 'Hide' : 'Reveal'} size={36} iconSize={18} onClick={() => setShow((s) => !s)} />
+              <IconButton icon="copy" label="Copy" size={36} iconSize={18} onClick={() => copy(data.stream_key, 'Stream key')} />
+            </div>
+            <Button variant="text" className="mt-2 -ml-3" onClick={resetKey}>Reset stream key</Button>
+          </div>
+          <p className="text-xs text-fg2">In OBS: Settings → Stream → Service “Custom…”, paste the server and key. Use H.264 video and AAC audio (OBS defaults).</p>
+        </div>
+      </div>
+      <div className="rounded-xl border border-line p-5 space-y-4">
+        <h2 className="font-medium">{cur ? 'Live stream details' : 'Details for your next stream'}</h2>
+        <Field label="Title" value={f.title} onChange={(title) => setF((x) => ({ ...x, title }))} max={100} placeholder="Name your stream" />
+        <Field label="Description" multiline value={f.description} onChange={(description) => setF((x) => ({ ...x, description }))} max={5000} />
+        <Select label="Category" value={f.category} onChange={(category) => setF((x) => ({ ...x, category }))} options={cfg.categories || []} />
+        <div className="flex justify-end"><Button variant="accent" onClick={save}>Save</Button></div>
+      </div>
+      {data.past.length > 0 && (
+        <div className="rounded-xl border border-line p-5">
+          <h2 className="font-medium mb-3">Past streams</h2>
+          {data.past.map((s) => (
+            <div key={s.id} className="flex items-center gap-4 py-2 border-b border-line last:border-0 text-sm">
+              <span className="flex-1 truncate">{s.title}</span>
+              <span className="text-fg2">{fullDate(s.started_at)} · {duration(((s.ended_at || s.started_at) - s.started_at) / 1000)} · peak {s.peak_viewers}</span>
+              {s.vod_video_id && <Link to={`/watch?v=${s.vod_video_id}`} className="text-accent">Recording</Link>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Studio() {
+  const { section = '' } = useParams();
+  const { me } = useApp();
+  if (me.loading) return null;
+  if (!me.user) {
+    return (
+      <div className="flex flex-col items-center text-center py-24 gap-4">
+        <Icon name="studio" size={96} className="text-fg2" />
+        <h1 className="text-2xl">Tsunami Studio</h1>
+        <p className="text-fg2">Sign in with your Mirai Account to upload, go live and manage your channel.</p>
+        <a href={loginUrl()}><Button variant="accent">Sign in</Button></a>
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-[calc(100vh-56px)]">
+      <aside className="hidden md:flex flex-col w-[255px] shrink-0 border-r border-line py-6">
+        <div className="flex flex-col items-center gap-2 px-4 pb-6">
+          <Link to={`/@${me.channel.handle}`}><Avatar src={me.channel.avatar} name={me.channel.name} size={112} /></Link>
+          <div className="text-sm text-fg2">Your channel</div>
+          <div className="font-medium text-center">{me.channel.name}</div>
+        </div>
+        {NAV.map(([k, l, icon]) => (
+          <NavLink key={k} to={`/studio${k ? `/${k}` : ''}`} end
+            className={({ isActive }) => `flex items-center gap-6 h-12 px-6 text-[15px] ${isActive ? 'bg-chip text-accent border-l-4 border-accent pl-5' : 'hover:bg-hover'}`}>
+            <Icon name={icon} />{l}
+          </NavLink>
+        ))}
+      </aside>
+      <div className="flex-1 min-w-0 p-4 sm:p-8">
+        <div className="md:hidden flex gap-2 mb-6 overflow-x-auto no-scrollbar">
+          {NAV.map(([k, l]) => <NavLink key={k} to={`/studio${k ? `/${k}` : ''}`} end className={({ isActive }) => `h-9 px-4 rounded-full text-sm font-medium grid place-items-center whitespace-nowrap ${isActive ? 'bg-fg text-bg' : 'bg-chip'}`}>{l}</NavLink>)}
+        </div>
+        {section === '' && <Dashboard />}
+        {section === 'content' && <Content />}
+        {section === 'customize' && <Customize />}
+        {section === 'live' && <GoLive />}
+      </div>
+    </div>
+  );
+}

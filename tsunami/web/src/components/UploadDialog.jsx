@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Modal, Button, Field, Select } from './ui.jsx';
+import Icon from './Icons.jsx';
+import { api, uploadWithProgress } from '../lib/api.js';
+import { useApp } from '../lib/app.jsx';
+
+const VIS = [
+  ['public', 'Public', 'Everyone can watch your video'],
+  ['unlisted', 'Unlisted', 'Anyone with the link can watch your video'],
+  ['private', 'Private', 'Only you can watch your video'],
+];
+
+export default function UploadDialog() {
+  const { uploadOpen, setUploadOpen, cfg, notify } = useApp();
+  const nav = useNavigate();
+  const [file, setFile] = useState(null);
+  const [drag, setDrag] = useState(false);
+  const [pct, setPct] = useState(0);
+  const [id, setId] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [err, setErr] = useState('');
+  const [form, setForm] = useState({ title: '', description: '', category: 'Entertainment', visibility: 'public', short: 'auto' });
+  const input = useRef(null);
+  const thumbInput = useRef(null);
+
+  const reset = () => { setFile(null); setPct(0); setId(null); setStatus(null); setErr(''); setForm({ title: '', description: '', category: 'Entertainment', visibility: 'public', short: 'auto' }); };
+  const close = () => { setUploadOpen(false); if (!file || id) setTimeout(reset, 300); };
+
+  const start = async (f) => {
+    if (!f) return;
+    setFile(f);
+    const title = f.name.replace(/\.[^.]+$/, '').slice(0, 100);
+    setForm((x) => ({ ...x, title }));
+    const fd = new FormData();
+    fd.append('title', title);
+    fd.append('visibility', 'private'); // stays private until details are saved
+    fd.append('file', f);
+    try {
+      const r = await uploadWithProgress('/videos', fd, setPct);
+      setId(r.id);
+    } catch (e) { setErr(e.message); }
+  };
+
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    const poll = () => api.get(`/videos/${id}/status`).then((s) => { if (!alive) return; setStatus(s); if (s.status === 'processing') setTimeout(poll, 2000); }).catch(() => {});
+    poll();
+    return () => { alive = false; };
+  }, [id]);
+
+  const save = async () => {
+    await api.patch(`/videos/${id}`, { ...form, is_short: form.short === 'auto' ? undefined : form.short === 'yes' });
+    notify(form.visibility === 'private' ? 'Saved as private' : status?.status === 'ready' ? 'Video published' : 'Saved — it will go live when processing finishes');
+    setUploadOpen(false);
+    setTimeout(reset, 300);
+    nav('/studio/content');
+  };
+
+  const uploadThumb = async (f) => {
+    const fd = new FormData(); fd.append('image', f);
+    const r = await uploadWithProgress(`/videos/${id}/thumbnail`, fd);
+    setStatus((s) => ({ ...s, thumb: r.thumb }));
+  };
+
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const stage = !file ? 'pick' : 'details';
+  const processing = status?.status === 'processing';
+
+  return (
+    <Modal open={uploadOpen} onClose={close} title={stage === 'pick' ? 'Upload videos' : form.title || 'Upload'} width={stage === 'pick' ? 960 : 1000}
+      footer={stage === 'details' && (
+        <div className="flex items-center gap-4 w-full">
+          <div className="flex-1 text-sm text-fg2 flex items-center gap-2">
+            <Icon name={err ? 'info' : 'upload'} size={20} className={err ? 'text-red-500' : ''} />
+            {err ? <span className="text-red-500">{err}</span>
+              : pct < 1 && !id ? `Uploading ${Math.round(pct * 100)}%…`
+                : processing ? `Processing HD versions ${Math.round(status.progress)}%${status.queue?.waiting ? ` · ${status.queue.waiting} in queue` : ''}`
+                  : status?.status === 'failed' ? <span className="text-red-500">Processing failed: {status.error}</span>
+                    : status?.status === 'ready' ? 'Checks complete. No issues found.' : 'Finishing upload…'}
+          </div>
+          <Button variant="accent" disabled={!id} onClick={save}>{form.visibility === 'private' ? 'Save' : 'Publish'}</Button>
+        </div>
+      )}>
+      {stage === 'pick' ? (
+        <div className={`flex flex-col items-center justify-center text-center gap-4 h-[460px] rounded-xl border-2 border-dashed transition-colors ${drag ? 'border-accent bg-accent/5' : 'border-transparent'}`}
+          onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+          onDrop={(e) => { e.preventDefault(); setDrag(false); start(e.dataTransfer.files[0]); }}>
+          <button type="button" onClick={() => input.current.click()} className="w-34 h-34 w-[136px] h-[136px] rounded-full bg-chip grid place-items-center hover:bg-chip-hover"><Icon name="upload" size={64} className="text-fg2" /></button>
+          <p className="text-[15px]">Drag and drop video files to upload</p>
+          <p className="text-sm text-fg2">Your videos will be private until you publish them.<br />Vertical videos up to {Math.round((cfg.shortsMaxSeconds || 180) / 60)} minutes become Shorts automatically.</p>
+          <Button variant="primary" className="mt-2" onClick={() => input.current.click()}>Select files</Button>
+          <input ref={input} type="file" accept="video/*,.mkv,.mov,.flv,.avi,.ts" hidden onChange={(e) => start(e.target.files[0])} />
+        </div>
+      ) : (
+        <div className="flex flex-col md:flex-row gap-6 py-2">
+          <div className="flex-1 space-y-5">
+            <h3 className="text-2xl font-medium">Details</h3>
+            <Field label="Title (required)" value={form.title} onChange={set('title')} max={100} />
+            <Field label="Description" multiline rows={6} value={form.description} onChange={set('description')} max={5000} placeholder="Tell viewers about your video" />
+            <div>
+              <h4 className="font-medium">Thumbnail</h4>
+              <p className="text-xs text-fg2 mb-2">Set a thumbnail that stands out and draws viewers' attention.</p>
+              <div className="flex gap-3">
+                <button type="button" disabled={!id} onClick={() => thumbInput.current.click()} className="w-40 aspect-video rounded border border-dashed border-line grid place-items-center text-xs text-fg2 hover:bg-hover disabled:opacity-40">
+                  <span className="flex flex-col items-center gap-1"><Icon name="image" />Upload file</span>
+                </button>
+                {status?.thumb && <img src={status.thumb} alt="" className="w-40 aspect-video object-cover rounded ring-2 ring-accent" />}
+                <input ref={thumbInput} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && uploadThumb(e.target.files[0])} />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Select label="Category" value={form.category} onChange={set('category')} options={cfg.categories || []} />
+              <Select label="Format" value={form.short} onChange={set('short')} options={[{ value: 'auto', label: 'Detect automatically' }, { value: 'yes', label: 'Short' }, { value: 'no', label: 'Regular video' }]} />
+            </div>
+            <div>
+              <h4 className="font-medium mb-2">Visibility</h4>
+              <div className="rounded-lg border border-line p-3 space-y-3">
+                {VIS.map(([k, l, d]) => (
+                  <label key={k} className="flex gap-3 cursor-pointer">
+                    <input type="radio" name="vis" checked={form.visibility === k} onChange={() => set('visibility')(k)} className="mt-1 w-4 h-4 accent-[var(--color-accent)]" />
+                    <span><span className="block text-sm">{l}</span><span className="block text-xs text-fg2">{d}</span></span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="md:w-[320px] shrink-0">
+            <div className="rounded-lg overflow-hidden bg-chip sticky top-0">
+              <div className="aspect-video bg-black grid place-items-center text-white text-sm">
+                {status?.thumb ? <img src={status.thumb} alt="" className="w-full h-full object-cover" /> : pct < 1 && !id ? `Uploading ${Math.round(pct * 100)}%` : 'Processing…'}
+              </div>
+              <div className="p-4 text-sm space-y-3">
+                <div><div className="text-xs text-fg2">Video link</div>{id ? <Link to={`/watch?v=${id}`} onClick={close} className="text-accent break-all">{location.origin}/watch?v={id}</Link> : '…'}</div>
+                <div><div className="text-xs text-fg2">Filename</div><div className="break-all">{file.name}</div></div>
+                <div className="h-1 rounded bg-line overflow-hidden"><div className="h-full bg-accent transition-all" style={{ width: `${id ? (status?.status === 'ready' ? 100 : 50 + (status?.progress || 0) / 2) : pct * 50}%` }} /></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

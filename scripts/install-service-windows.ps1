@@ -1,0 +1,92 @@
+# Installs Tsunami + Mirai Mail + Mirai Account to start automatically when Windows boots
+# (a Scheduled Task that runs as SYSTEM and restarts on failure), and opens the Windows Firewall ports.
+#
+# Run in PowerShell **as Administrator** from the project folder:
+#   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1
+#   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1 -Remove
+#
+# Logs go to .\logs\server.log
+param([switch]$Remove)
+
+$ErrorActionPreference = 'Stop'
+$TaskName = 'Mirai Servers'
+foreach ($old in 'HyRain Servers', 'Minami Servers') { Unregister-ScheduledTask -TaskName $old -Confirm:$false -ErrorAction SilentlyContinue }  # names used by earlier versions
+$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Write-Host 'Please run this from an Administrator PowerShell window (right-click PowerShell > Run as administrator).' -ForegroundColor Red
+  exit 1
+}
+
+if ($Remove) {
+  Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+  Get-NetFirewallRule -DisplayName 'Mirai *', 'Minami *', 'HyRain *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  Write-Host 'Removed the startup task and firewall rules. Your data folders were not touched.' -ForegroundColor Green
+  exit 0
+}
+
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+$npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+if (-not $node -or -not $npm) { Write-Host 'Node.js was not found. Install Node.js 20.19+ from https://nodejs.org and try again.' -ForegroundColor Red; exit 1 }
+if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+  Write-Host 'Warning: ffmpeg was not found on PATH (needed for video). Install it with:  winget install Gyan.FFmpeg' -ForegroundColor Yellow
+}
+if (-not (Test-Path (Join-Path $Root 'accounts\.env'))) { Write-Host 'Run setup first:  npm run setup' -ForegroundColor Red; exit 1 }
+
+New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs') | Out-Null
+$log = Join-Path $Root 'logs\server.log'
+$nodeDir = Split-Path $node
+
+# A small launcher so the task gets the right PATH (ffmpeg, node) and a log file.
+$launcher = Join-Path $Root 'scripts\run-service.cmd'
+@"
+@echo off
+cd /d "$Root"
+set "PATH=$nodeDir;%PATH%"
+set NODE_ENV=production
+"$npm" start >> "$log" 2>&1
+"@ | Set-Content -Encoding ASCII -Path $launcher
+
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$launcher`"" -WorkingDirectory $Root
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+$runAs = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+
+Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $runAs `
+  -Description 'Tsunami, Mirai Mail and Mirai Account servers' | Out-Null
+
+# Firewall: read the ports actually configured in the .env files.
+function Get-EnvValue($file, $key, $default) {
+  if (Test-Path $file) {
+    $line = Get-Content $file | Where-Object { $_ -match "^$key=" } | Select-Object -First 1
+    if ($line) { return ($line -split '=', 2)[1].Trim() }
+  }
+  return $default
+}
+$mailEnv = Join-Path $Root 'mail\server\.env'
+$ports = @(
+  @{ Name = 'Mirai Web (Accounts, Tsunami, Mail)'; Ports = @(
+      (Get-EnvValue (Join-Path $Root 'accounts\.env') 'PORT' 4000),
+      (Get-EnvValue (Join-Path $Root 'tsunami\server\.env') 'PORT' 4100),
+      (Get-EnvValue $mailEnv 'PORT' 4200)) },
+  @{ Name = 'Mirai RTMP (OBS)'; Ports = @(1935) },
+  @{ Name = 'Mirai Mail (SMTP, IMAP)'; Ports = @(
+      (Get-EnvValue $mailEnv 'SMTP_PORT' 2525), (Get-EnvValue $mailEnv 'SUBMISSION_PORT' 2587), (Get-EnvValue $mailEnv 'SUBMISSIONS_PORT' 1465),
+      (Get-EnvValue $mailEnv 'IMAP_PORT' 1143), (Get-EnvValue $mailEnv 'IMAPS_PORT' 1993)) }
+)
+Get-NetFirewallRule -DisplayName 'Mirai *', 'Minami *', 'HyRain *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+foreach ($p in $ports) {
+  New-NetFirewallRule -DisplayName $p.Name -Direction Inbound -Protocol TCP -LocalPort ($p.Ports | ForEach-Object { [int]$_ }) -Action Allow -Profile Any | Out-Null
+}
+
+Start-ScheduledTask -TaskName $TaskName
+Write-Host ''
+Write-Host 'Installed. The servers are starting now and will start automatically at boot.' -ForegroundColor Green
+Write-Host "  Logs:     $log"
+Write-Host "  Stop:     Stop-ScheduledTask -TaskName '$TaskName'   (then: taskkill /f /im node.exe if needed)"
+Write-Host "  Start:    Start-ScheduledTask -TaskName '$TaskName'"
+Write-Host "  Remove:   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1 -Remove"
