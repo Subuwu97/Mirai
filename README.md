@@ -75,10 +75,49 @@ npm run setup -- --tsunami-url https://tsunami.example.com --accounts-url https:
 
 Re-running setup is safe: it keeps existing secrets and anything you added to the `.env` files by hand, and just updates URLs.
 
+### HTTPS with your own domain
+
+Phones need HTTPS for passkeys, CalDAV/CardDAV and WebDAV over the internet, and browsers need it for notifications and installing the apps. Setup can do it all with [Caddy](https://caddyserver.com), which gets free certificates and renews them automatically:
+
+1. Point these DNS names at your server (A/AAAA records, or one wildcard `*.example.com`): `accounts`, `tsunami`, `mail`, `cloud`, `photos`, `calendar`, `contacts` `.example.com`. Open ports **80** and **443**.
+2. Install Caddy: Ubuntu/Debian `sudo apt install caddy` (or see caddyserver.com/docs/install) · Windows `winget install CaddyServer.Caddy`.
+3. Run setup with your domain, then the service installer (it configures and starts Caddy):
+   ```bash
+   npm run setup -- --domain example.com            # optional: --acme-email you@example.com
+   sudo ./scripts/install-service-linux.sh          # Windows: the install-service-windows.ps1 command below
+   ```
+
+Setup writes a `Caddyfile`, moves every app to `https://<app>.example.com`, and turns on secure cookies and proxy headers. The apps keep listening on their local ports (4000–4600), so those can stay closed in the firewall. Different names work too: pass `--accounts-url https://id.example.com`, `--tsunami-url https://video.example.com` and so on. Every `https://` URL gets a Caddy site.
+
+**No public domain (home network / Tailscale)?** `npm run setup -- --domain home.lan --tls internal` makes Caddy use its own certificate authority. Install Caddy's root certificate on each device once (`caddy trust` on the server; the file is under Caddy's data folder in `pki/authorities/local/root.crt`). With Tailscale you can instead use real certificates for your `*.ts.net` name with `tailscale serve`.
+
+Other proxies (nginx, Traefik, Cloudflare Tunnel) work as well: pass the `https://` URLs to setup and forward each one to the app's local port. The *Production notes* below list what the proxy must allow.
+
 ### Run at boot (as a service)
 
-- **Linux (systemd):** `sudo ./scripts/install-service-linux.sh` — starts at boot, restarts on crash, can use ports 25/143/465/587/993 without root. Logs: `journalctl -u mirai -f`. Remove with `--remove`.
-- **Windows:** in an **Administrator** PowerShell: `powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1` — a startup task running as SYSTEM that restarts on failure, plus Windows Firewall rules for the configured ports. Logs: `logs\server.log`. Remove with `-Remove`.
+- **Linux (systemd):** `sudo ./scripts/install-service-linux.sh` — starts at boot, restarts on crash, can use ports 25/143/465/587/993 without root, sets up Caddy when there's a `Caddyfile`, and adds a daily backup at 03:30 (`--no-backup` to skip). Logs: `journalctl -u mirai -f`. Remove with `--remove`.
+- **Windows:** in an **Administrator** PowerShell: `powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1` — a startup task running as SYSTEM that restarts on failure, Windows Firewall rules for the configured ports, Caddy when there's a `Caddyfile`, and a daily backup at 03:30 (`-NoBackup` to skip). Logs: `logs\server.log`, `logs\backup.log`. Remove with `-Remove`.
+
+## Backups
+
+```bash
+npm run backup                      # snapshot into ./backups while everything keeps running
+npm run backup -- --list            # what's there
+npm run backup -- --verify          # check the newest snapshot (sizes, checksums, database integrity)
+npm run restore -- latest           # stop the servers first; puts everything back
+npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
+```
+
+- **What's included:** every app's database (copied with SQLite's online backup, so it's consistent even while people are using the apps), Tsunami videos, Cloud and Photos files, mail, avatars, the account signing key, DKIM key, and each app's `.env` (secrets). Temporary files are skipped.
+- **Space:** each snapshot is a normal folder you can browse. Files that haven't changed since the last snapshot are hard links, so a daily snapshot of a big video library only uses the space of what's new.
+- **Kept:** the 3 newest, plus one per day for 7 days, one per week for 4 weeks and one per month for 6 months.
+- **Schedule:** the service installers run it every night at 03:30. Results are in `backups/last-backup.json` and the backup log.
+- **Restore:** `npm run restore` checks the snapshot first and changes nothing if it's damaged. It moves the current data aside to `data.before-restore-<time>` instead of deleting it, so you can go back. Moving to a new machine: copy the snapshot over, install the suite, then `npm run restore -- <snapshot> --env` and `npm run setup` with your URLs.
+- **Keep a copy somewhere else.** A backup on the same disk doesn't survive that disk dying. Either back up to another disk or a mounted NAS share, or have [rclone](https://rclone.org) upload each snapshot to S3, Backblaze B2, Google Drive, an SFTP server and others. Create `backup.json` in the suite folder:
+  ```json
+  { "dest": "/mnt/backup-disk/mirai", "rclone": "b2:my-bucket/mirai", "keep": { "daily": 14 } }
+  ```
+  rclone keeps `current/` matching the newest snapshot and moves replaced files into `archive/<snapshot>/`. Run `rclone config` once to add the remote. Backups contain secrets, so use a private bucket (rclone's `crypt` remote encrypts them).
 
 **Development (hot reload):** set `PUBLIC_URL=http://localhost:5173` in `tsunami/server/.env` (and `http://localhost:5174` in `mail/server/.env`), then `npm run dev`. Setup already registered those redirect URIs.
 
@@ -258,8 +297,8 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 - **Linux ports below 1024** (25, 143, 465, 587, 993): the systemd installer grants this; when running by hand use `sudo setcap 'cap_net_bind_service=+ep' "$(readlink -f "$(which node)")"`, or keep the default high ports and forward them.
 - **Windows:** allow the ports in Windows Defender Firewall (the service installer does this) and, for internet mail, forward them on your router. Windows doesn't restrict low ports.
 
-- Put the servers behind HTTPS (Caddy/nginx), set `COOKIE_SECURE=true` and `TRUST_PROXY=true`. Separate subdomains (e.g. `tsunami.`, `accounts.`, `cloud.`, `photos.`, `calendar.`) work out of the box; pass them to setup with `--tsunami-url`, `--cloud-url`, `--photos-url`, `--calendar-url`, `--contacts-url` and so on.
-- Allow large request bodies on the proxy for uploads (Tsunami and Cloud), allow WebDAV methods (PROPFIND, MKCOL, MOVE, COPY, LOCK, REPORT…) through to Cloud and Calendar, and disable buffering for Tsunami's `/api/live/*/events` and `/api/videos/*/live-stats` (SSE).
+- Use HTTPS (see *HTTPS with your own domain*). With `https://` URLs, setup sets `COOKIE_SECURE=true` and `TRUST_PROXY=true` for you.
+- If you use your own proxy instead of the generated Caddyfile: allow large request bodies on the proxy for uploads (Tsunami and Cloud), allow WebDAV methods (PROPFIND, MKCOL, MOVE, COPY, LOCK, REPORT…) through to Cloud and Calendar, and disable buffering for Tsunami's `/api/live/*/events` and `/api/videos/*/live-stats` (SSE).
 - Tsunami media URLs aren't tied to a sign-in: private, unlisted and members-only videos are hidden from listings and their pages, but someone given a direct segment URL could fetch it. Taken-down videos and suspended channels are blocked at the media URL too.
 
 ## Not built yet

@@ -6,3 +6,8 @@ dist/
 logs/
 scripts/run-service.cmd
 ADMIN_CREDENTIALS.txt
+
+# Backups (they contain every app's data and secrets)
+backups/
+backup.json
+*.before-restore-*

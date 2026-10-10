@@ -1,15 +1,17 @@
-# Installs Tsunami + Mirai Mail + Mirai Account to start automatically when Windows boots
-# (a Scheduled Task that runs as SYSTEM and restarts on failure), and opens the Windows Firewall ports.
+# Installs the Mirai suite to start automatically when Windows boots (a Scheduled Task that runs as SYSTEM
+# and restarts on failure), opens the Windows Firewall ports, and adds a daily backup at 03:30 (-NoBackup to skip).
 #
 # Run in PowerShell **as Administrator** from the project folder:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1 -Remove
 #
 # Logs go to .\logs\server.log
-param([switch]$Remove)
+param([switch]$Remove, [switch]$NoBackup)
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'Mirai Servers'
+$BackupTask = 'Mirai Backup'
+$CaddyTask = 'Mirai HTTPS'
 foreach ($old in 'HyRain Servers', 'Minami Servers') { Unregister-ScheduledTask -TaskName $old -Confirm:$false -ErrorAction SilentlyContinue }  # names used by earlier versions
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
@@ -22,6 +24,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if ($Remove) {
   Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $BackupTask -Confirm:$false -ErrorAction SilentlyContinue
+  Stop-ScheduledTask -TaskName $CaddyTask -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $CaddyTask -Confirm:$false -ErrorAction SilentlyContinue
   Get-NetFirewallRule -DisplayName 'Mirai *', 'Minami *', 'HyRain *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Write-Host 'Removed the startup task and firewall rules. Your data folders were not touched.' -ForegroundColor Green
   exit 0
@@ -87,10 +92,41 @@ foreach ($p in $ports) {
   New-NetFirewallRule -DisplayName $p.Name -Direction Inbound -Protocol TCP -LocalPort ($p.Ports | ForEach-Object { [int]$_ }) -Action Allow -Profile Any | Out-Null
 }
 
+Unregister-ScheduledTask -TaskName $BackupTask -Confirm:$false -ErrorAction SilentlyContinue
+if (-not $NoBackup) {
+  $backupLog = Join-Path $Root 'logs\backup.log'
+  $bAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"`"$node`" scripts\backup.mjs --quiet >> `"$backupLog`" 2>&1`"" -WorkingDirectory $Root
+  $bTrigger = New-ScheduledTaskTrigger -Daily -At '03:30'
+  $bSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 6)
+  Register-ScheduledTask -TaskName $BackupTask -Action $bAction -Trigger $bTrigger -Settings $bSettings -Principal $runAs `
+    -Description 'Daily backup of the Mirai suite (npm run backup)' | Out-Null
+}
+
+# HTTPS: setup writes .\Caddyfile when the suite has https:// URLs (npm run setup -- --domain example.com).
+Stop-ScheduledTask -TaskName $CaddyTask -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName $CaddyTask -Confirm:$false -ErrorAction SilentlyContinue
+$caddyMsg = $null
+$caddyFile = Join-Path $Root 'Caddyfile'
+if (Test-Path $caddyFile) {
+  $caddy = (Get-Command caddy -ErrorAction SilentlyContinue).Source
+  if ($caddy) {
+    $cAction = New-ScheduledTaskAction -Execute $caddy -Argument "run --config `"$caddyFile`" --adapter caddyfile" -WorkingDirectory $Root
+    Register-ScheduledTask -TaskName $CaddyTask -Action $cAction -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Principal $runAs `
+      -Description 'HTTPS reverse proxy for the Mirai suite (Caddy)' | Out-Null
+    New-NetFirewallRule -DisplayName 'Mirai HTTPS (Caddy)' -Direction Inbound -Protocol TCP -LocalPort 80, 443 -Action Allow -Profile Any | Out-Null
+    Start-ScheduledTask -TaskName $CaddyTask
+    $caddyMsg = "  HTTPS:    Caddy is running (task '$CaddyTask', config $caddyFile); certificates are automatic"
+  } else {
+    $caddyMsg = '  HTTPS:    install Caddy (winget install CaddyServer.Caddy), open a new PowerShell, and run this installer again'
+  }
+}
+
 Start-ScheduledTask -TaskName $TaskName
 Write-Host ''
 Write-Host 'Installed. The servers are starting now and will start automatically at boot.' -ForegroundColor Green
 Write-Host "  Logs:     $log"
 Write-Host "  Stop:     Stop-ScheduledTask -TaskName '$TaskName'   (then: taskkill /f /im node.exe if needed)"
 Write-Host "  Start:    Start-ScheduledTask -TaskName '$TaskName'"
+if ($caddyMsg) { Write-Host $caddyMsg }
+if (-not $NoBackup) { Write-Host "  Backups:  daily at 03:30 into $Root\backups (change in backup.json); run now: Start-ScheduledTask -TaskName '$BackupTask'" }
 Write-Host "  Remove:   powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1 -Remove"
