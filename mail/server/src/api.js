@@ -11,6 +11,9 @@ import { sendMessage, saveDraft, deleteDraft, removeUpload, SendError, parseReci
 import { outboundMode, queueSize } from './outbound.js';
 import { train } from './spam.js';
 import { matches, messageInfo } from './filters.js';
+import { suiteFetch, suiteJson, suiteEnabled, SuiteError } from './suite.js';
+import { isCalendarAttachment, parseInvite } from './invite.js';
+import { Readable } from 'node:stream';
 
 export const api = express.Router();
 
@@ -20,7 +23,8 @@ const NOT_JUNK = `folder NOT IN ('trash','spam')`;
 // ---------------------------------------------------------------- account
 
 api.get('/me', (req, res) => {
-  const base = { accountsUrl: config.accountsUrl, domain: config.domain, outbound: outboundMode() };
+  const base = { accountsUrl: config.accountsUrl, domain: config.domain, outbound: outboundMode(),
+    suite: suiteEnabled() ? { cloudUrl: config.cloudUrl, calendarUrl: config.calendarUrl, contactsUrl: config.contactsUrl } : null };
   if (!req.mailbox) return res.json({ ...base, mailbox: null });
   const m = req.mailbox;
   res.json({ ...base, mailbox: { address: addressOf(m), name: m.name, picture: m.picture, signature: m.signature, settings: json(m.settings, {}) } });
@@ -184,6 +188,8 @@ function messageOut(m, me, labels) {
     html = html.replace(/<meta[^>]+http-equiv[^>]*>/gi, '').replace(/<base[^>]*>/gi, '').replace(/<script[\s\S]*?<\/script>/gi, '');
   }
   const draft = m.folder === 'drafts' ? json(m.draft_json, {}) : null;
+  const icsAtt = atts.find(isCalendarAttachment);
+  const inv = icsAtt && m.folder !== 'drafts' ? parseInvite(db.prepare('SELECT path FROM attachments WHERE id = ?').get(icsAtt.id).path) : null;
   return {
     id: m.id, thread_id: m.thread_id, folder: m.folder, message_id: m.message_id,
     from: { address: m.from_addr, name: m.from_name }, to: json(m.to_json), cc: json(m.cc_json),
@@ -193,8 +199,12 @@ function messageOut(m, me, labels) {
     auth: m.auth_results ? json(m.auth_results, null) : null,
     spam: m.folder === 'spam' && m.spam_json ? json(m.spam_json, null) : null,
     snoozed_until: m.snoozed_until,
-    attachments: atts.filter((a) => !a.inline || !html?.includes(`/api/attachments/${a.id}`)).map((a) => ({ ...a, url: `/api/attachments/${a.id}` })),
+    attachments: atts.filter((a) => !a.inline || !html?.includes(`/api/attachments/${a.id}`))
+      // The unnamed text/calendar body part of an invitation is shown as the invitation card, not as a file.
+      .filter((a) => !(isCalendarAttachment(a) && /^attachment-/.test(a.filename) && atts.some((b) => b !== a && isCalendarAttachment(b))))
+      .map((a) => ({ ...a, url: `/api/attachments/${a.id}` })),
     labels: labels[m.id] || [],
+    invite: inv && { ...inv, ics: undefined, attachment_id: icsAtt.id },
     draft: draft && { ...draft, uploads: (draft.uploads || []).map((u) => db.prepare('SELECT id, filename, size, content_type FROM uploads WHERE id = ?').get(typeof u === 'object' ? u.id : u)).filter(Boolean) },
   };
 }
@@ -365,8 +375,10 @@ api.get('/contacts', async (req, res) => {
   const like = `%${q.replace(/[%_]/g, '')}%`;
   const mine = db.prepare(`SELECT address, name FROM contacts WHERE owner = ? AND (lower(address) LIKE ? OR lower(name) LIKE ?) ORDER BY count DESC, last_used DESC LIMIT 8`).all(req.mailbox.sub, like, like);
   const dir = (await searchDirectory(q)).map((d) => ({ address: d.email, name: d.name, picture: d.picture, directory: true }));
+  // Mirai Contacts first (people you've saved), then people you've emailed, then the account directory.
+  const book = suiteEnabled() ? await Promise.race([suiteJson(req.mailbox, 'calendar', `/contacts?q=${encodeURIComponent(q)}`).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))]) : [];
   const seen = new Set();
-  res.json([...mine, ...dir].filter((c) => (seen.has(c.address) ? false : seen.add(c.address))).slice(0, 10));
+  res.json([...book, ...mine, ...dir].filter((c) => (seen.has(c.address) ? false : seen.add(c.address))).slice(0, 10));
 });
 
 api.post('/parse-recipients', (req, res) => res.json(parseRecipients(req.body.value)));
@@ -492,6 +504,99 @@ function trainAll(owner, ids, verdict) {
     if (r && r.from_addr !== addressOf(db.prepare('SELECT * FROM mailboxes WHERE sub = ?').get(owner))) train(owner, r, verdict);
   }
 }
+
+// ---------------------------------------------------------------- suite: Minami Cloud
+
+const suiteWrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => res.status(e.status || 500).json({ error: 'suite_error', message: e.message }));
+
+/** Folder listing for the "Save to Cloud" and "Insert from Cloud" pickers. */
+api.get('/cloud/folders/:id', suiteWrap(async (req, res) => {
+  res.json(await suiteJson(req.mailbox, 'cloud', `/folders/${encodeURIComponent(req.params.id)}${req.query.kind ? `?kind=${encodeURIComponent(req.query.kind)}` : ''}`));
+}));
+api.post('/cloud/folders', suiteWrap(async (req, res) => {
+  res.json(await suiteJson(req.mailbox, 'cloud', '/folders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parent_id: req.body.parent_id, name: req.body.name }) }));
+}));
+
+async function saveAttachment(mailbox, a, folderId) {
+  const file = path.join(config.dataDir, a.path);
+  const r = await suiteFetch(mailbox, 'cloud', `/upload?${new URLSearchParams({ parent: folderId || 'root', name: a.filename })}`, {
+    method: 'PUT', headers: { 'content-type': a.content_type || 'application/octet-stream', 'content-length': String(fs.statSync(file).size) },
+    body: Readable.toWeb(fs.createReadStream(file)), duplex: 'half',
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new SuiteError(body.message || 'Couldn’t save to Minami Cloud.', r.status === 507 ? 507 : 502);
+  return body;
+}
+
+/** "Save to Cloud" on one attachment, or on every attachment of a message. */
+api.post('/attachments/:id/save-to-cloud', suiteWrap(async (req, res) => {
+  const a = db.prepare('SELECT a.* FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.id = ? AND m.owner = ?').get(req.params.id, req.mailbox.sub);
+  if (!a) return res.status(404).json({ error: 'not_found' });
+  const f = await saveAttachment(req.mailbox, a, req.body.folder_id);
+  res.json({ saved: [f], folder: f.folder_name, url: `${config.cloudUrl}/file/${f.id}` });
+}));
+api.post('/messages/:id/save-to-cloud', suiteWrap(async (req, res) => {
+  const list = db.prepare('SELECT a.* FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.id = ? AND m.owner = ? AND a.inline = 0').all(req.params.id, req.mailbox.sub);
+  const saved = [];
+  for (const a of list) saved.push(await saveAttachment(req.mailbox, a, req.body.folder_id));
+  res.json({ saved, folder: saved[0]?.folder_name, url: saved[0] ? `${config.cloudUrl}/folders/${saved[0].parent_id}` : null });
+}));
+
+/** "Insert files using Minami Cloud" in compose: copies Cloud files into this draft's uploads. */
+api.post('/uploads/from-cloud', suiteWrap(async (req, res) => {
+  const out = [];
+  for (const id of [].concat(req.body.ids || []).slice(0, 10)) {
+    const meta = await suiteJson(req.mailbox, 'cloud', `/files/${encodeURIComponent(id)}`);
+    if (meta.folder) continue;
+    if (meta.size > config.maxMessageMb * 1024 * 1024) throw new SuiteError(`“${meta.name}” is larger than ${config.maxMessageMb} MB. Share a link from Minami Cloud instead.`, 413);
+    const r = await suiteFetch(req.mailbox, 'cloud', `/files/${encodeURIComponent(id)}/content`);
+    if (!r.ok) throw new SuiteError(`Couldn’t read “${meta.name}” from Minami Cloud.`);
+    const dir = path.join(config.dataDir, 'uploads', req.mailbox.sub);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, newId());
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+    const uid = newId(9);
+    db.prepare('INSERT INTO uploads (id, owner, filename, content_type, size, path, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(uid, req.mailbox.sub, meta.name.slice(0, 200), meta.mime || 'application/octet-stream', meta.size, relPath(file), now());
+    out.push({ id: uid, filename: meta.name, size: meta.size, content_type: meta.mime });
+  }
+  res.json(out);
+}));
+
+// ---------------------------------------------------------------- suite: Mirai Calendar & Contacts
+
+function inviteOf(req) {
+  const m = db.prepare('SELECT * FROM messages WHERE id = ? AND owner = ?').get(req.params.id, req.mailbox.sub);
+  const a = m && db.prepare('SELECT * FROM attachments WHERE message_id = ?').all(m.id).find(isCalendarAttachment);
+  const inv = a && parseInvite(a.path);
+  if (!inv) throw new SuiteError('This message has no invitation.', 404);
+  return inv;
+}
+
+/** Is this invitation already in the calendar, and what did I answer? */
+api.get('/messages/:id/invite', suiteWrap(async (req, res) => {
+  const inv = inviteOf(req);
+  const status = inv.uid ? await suiteJson(req.mailbox, 'calendar', `/invites/status?uid=${encodeURIComponent(inv.uid)}`) : { exists: false };
+  res.json({ ...status, calendarUrl: config.calendarUrl });
+}));
+
+/** Add to calendar (no response) or RSVP (accepted / tentative / declined — also emails the organizer). */
+api.post('/messages/:id/invite', suiteWrap(async (req, res) => {
+  const inv = inviteOf(req);
+  const response = ['accepted', 'tentative', 'declined'].includes(req.body.response) ? req.body.response : undefined;
+  const r = await suiteJson(req.mailbox, 'calendar', '/invites', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ics: inv.ics, response, reply: !!response && inv.method === 'REQUEST' }),
+  });
+  res.json({ ...r, calendarUrl: config.calendarUrl });
+}));
+
+api.get('/contacts/lookup', suiteWrap(async (req, res) => {
+  res.json(await suiteJson(req.mailbox, 'calendar', `/contacts/lookup?email=${encodeURIComponent(String(req.query.email || ''))}`));
+}));
+api.post('/contacts/add', suiteWrap(async (req, res) => {
+  res.json(await suiteJson(req.mailbox, 'calendar', '/contacts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: req.body.name, email: req.body.email }) }));
+}));
 
 api.get('/status', (req, res) => res.json({
   outbound: outboundMode(), queue: queueSize(), domain: config.domain, hostname: config.hostname,

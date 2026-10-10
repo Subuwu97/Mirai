@@ -59,6 +59,15 @@ export const config = {
 
   tlsSelfSigned: process.env.TLS_SELF_SIGNED === 'true',
 
+  // The rest of the suite: Minami Cloud ("Save to Cloud", attach from Cloud) and Mirai Calendar / Contacts
+  // (meeting invitations, address autocomplete). Server-to-server calls are signed with SUITE_SECRET.
+  suiteSecret: process.env.SUITE_SECRET || '',
+  cloudInternalUrl: (process.env.CLOUD_INTERNAL_URL || 'http://127.0.0.1:4300').replace(/\/$/, ''),
+  cloudUrl: (process.env.CLOUD_URL || 'http://localhost:4300').replace(/\/$/, ''),
+  calendarInternalUrl: (process.env.CALENDAR_INTERNAL_URL || 'http://127.0.0.1:4500').replace(/\/$/, ''),
+  calendarUrl: (process.env.CALENDAR_URL || 'http://localhost:4500').replace(/\/$/, ''),
+  contactsUrl: (process.env.CONTACTS_URL || 'http://localhost:4600').replace(/\/$/, ''),
+
   // Spam filtering
   spamThreshold: Number(process.env.SPAM_THRESHOLD || 5),
   dnsbl: (process.env.DNSBL ?? 'zen.spamhaus.org,bl.spamcop.net').split(',').map((s) => s.trim()).filter(Boolean),

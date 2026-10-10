@@ -8,6 +8,7 @@ import { db, now, newId, newStreamKey } from './db.js';
 import { requireUser } from './auth.js';
 import { enqueue, videoDir, saveCustomThumb, saveImage, queueState } from './media.js';
 import { addWatcher, broadcast, viewerCount, liveDir } from './live.js';
+import { cloudEnabled, cloudJson, downloadTo, CloudError } from './cloud.js';
 
 export const api = express.Router();
 
@@ -70,7 +71,7 @@ function score(v) {
 // ---------------------------------------------------------------- session / config
 
 api.get('/config', (req, res) => {
-  res.json({ accountsUrl: config.accountsUrl, categories: CATEGORIES, liveEnabled: config.liveEnabled, shortsMaxSeconds: config.shortsMaxSeconds });
+  res.json({ accountsUrl: config.accountsUrl, categories: CATEGORIES, liveEnabled: config.liveEnabled, shortsMaxSeconds: config.shortsMaxSeconds, cloud: cloudEnabled() ? { url: config.cloudUrl, name: 'Minami Cloud' } : null });
 });
 
 api.get('/me', (req, res) => {
@@ -245,6 +246,35 @@ api.post('/videos', requireUser, upload.single('file'), (req, res) => {
     shortMode, req.file.filename, now());
   enqueue(req.videoId);
   res.status(201).json({ id: req.videoId, status: 'processing' });
+});
+
+// ---- import from Minami Cloud
+
+api.get('/cloud/folders/:id', requireUser, async (req, res) => {
+  try { res.json(await cloudJson(req.user, `/folders/${encodeURIComponent(req.params.id)}?kind=video`)); }
+  catch (e) { res.status(e.status || 500).json({ error: 'cloud', message: e.message }); }
+});
+
+/** POST /api/videos/from-cloud { file_id } — copies a video from Minami Cloud and starts processing it, like an upload. */
+api.post('/videos/from-cloud', requireUser, async (req, res) => {
+  const id = newId();
+  try {
+    const meta = await cloudJson(req.user, `/files/${encodeURIComponent(String(req.body.file_id || ''))}`);
+    if (meta.folder || !/^video\//.test(meta.mime || '')) return res.status(400).json({ error: 'not_video', message: 'Choose a video file.' });
+    if (meta.size > config.maxUploadMb * 1024 * 1024) return res.status(413).json({ error: 'too_large', message: `File is larger than ${config.maxUploadMb} MB.` });
+    const dir = videoDir(id);
+    fs.mkdirSync(dir, { recursive: true });
+    const source = 'source' + (path.extname(meta.name).toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 6) || '.mp4');
+    await downloadTo(req.user, meta.id, path.join(dir, source), config.maxUploadMb * 1024 * 1024);
+    const title = clean(req.body.title, 100) || path.parse(meta.name).name.slice(0, 100);
+    db.prepare(`INSERT INTO videos (id, channel_id, title, description, category, visibility, is_short, status, source, created_at)
+      VALUES (?,?,?,?,?,?,?, 'processing', ?, ?)`).run(id, req.channel.id, title, '', 'Entertainment', 'private', -1, source, now());
+    enqueue(id);
+    res.status(201).json({ id, status: 'processing', title, size: meta.size, name: meta.name });
+  } catch (e) {
+    fs.rm(videoDir(id), { recursive: true, force: true }, () => {});
+    res.status(e.status || 500).json({ error: 'cloud', message: e.message });
+  }
 });
 
 api.get('/videos/:id/status', requireUser, (req, res) => {

@@ -81,6 +81,8 @@ export async function sendMessage(mailbox, body) {
     inReplyTo, references,
     date: new Date(),
     headers: { 'X-Mailer': 'Mirai Mail' },
+    // Meeting invitations from Mirai Calendar (iMIP): { method, content } becomes a text/calendar part.
+    ...(body.icalEvent ? { icalEvent: { method: body.icalEvent.method, content: body.icalEvent.content, filename: 'invite.ics' } } : {}),
   };
   const deliveryRaw = await new MailComposer(opts).compile().build(); // Bcc header omitted
   const sentMail = new MailComposer(opts).compile();

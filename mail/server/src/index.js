@@ -5,6 +5,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { session, authRouter } from './auth.js';
 import { api } from './api.js';
+import { internal } from './internal.js';
 import { startSmtp } from './smtp.js';
 import { startOutbound } from './outbound.js';
 import { startImap } from './imap.js';
@@ -16,13 +17,14 @@ app.disable('x-powered-by');
 if (config.trustProxy) app.set('trust proxy', true);
 app.use(cookieParser());
 app.use(express.json({ limit: '5mb' }));
+app.use('/internal', internal);
 app.use(session);
 app.use(authRouter);
 app.use('/api', api);
 
 if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
   app.use(express.static(config.webDist, { index: false, maxAge: '1h' }));
-  app.get(/^\/(?!api\/|auth\/).*/, (req, res) => res.sendFile(path.join(config.webDist, 'index.html')));
+  app.get(/^\/(?!api\/|auth\/|internal\/).*/, (req, res) => res.sendFile(path.join(config.webDist, 'index.html')));
 } else {
   app.get('/', (req, res) => res.type('text').send('Mirai Mail API is running. Build the web app (npm run build in mail/web).'));
 }

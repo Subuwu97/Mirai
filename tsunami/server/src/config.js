@@ -38,6 +38,10 @@ export const config = {
   liveEnabled: process.env.LIVE_ENABLED !== 'false',
   liveRecord: process.env.LIVE_RECORD !== 'false',
   liveTranscode: process.env.LIVE_TRANSCODE === 'true', // re-encode instead of copying (for non-H.264 sources)
+  // Minami Cloud: "Pick from Cloud" on the upload screen (server-to-server, signed with SUITE_SECRET).
+  suiteSecret: process.env.SUITE_SECRET || '',
+  cloudInternalUrl: (process.env.CLOUD_INTERNAL_URL || 'http://127.0.0.1:4300').replace(/\/$/, ''),
+  cloudUrl: (process.env.CLOUD_URL || 'http://localhost:4300').replace(/\/$/, ''),
 };
 
 if (!config.sessionSecret) {

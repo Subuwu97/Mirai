@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Modal, Button, Field, Select } from './ui.jsx';
+import { Modal, Button, Field, Select, Spinner } from './ui.jsx';
 import Icon from './Icons.jsx';
 import { api, uploadWithProgress } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
@@ -10,6 +10,45 @@ const VIS = [
   ['unlisted', 'Unlisted', 'Anyone with the link can watch your video'],
   ['private', 'Private', 'Only you can watch your video'],
 ];
+
+const fmtSize = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+
+/** Browse Minami Cloud for a video to publish. */
+function CloudPicker({ open, onPick, onClose }) {
+  const [at, setAt] = useState('root');
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { if (open) setAt('root'); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setData(null); setErr('');
+    api.get(`/cloud/folders/${at}`).then(setData).catch((e) => setErr(e.message));
+  }, [open, at]);
+  return (
+    <Modal open={open} onClose={onClose} title="Pick a video from Minami Cloud" width={600} footer={<Button variant="text" onClick={onClose}>Cancel</Button>}>
+      <div className="flex items-center gap-1 text-sm mb-2 flex-wrap min-h-9">
+        {(data?.path || []).map((p, i) => (
+          <span key={p.id} className="flex items-center">
+            {i > 0 && <Icon name="chevronRight" size={18} className="text-fg2" />}
+            <button type="button" onClick={() => setAt(p.id)} className="px-2 py-1 rounded-full hover:bg-hover">{p.name}</button>
+          </span>
+        ))}
+      </div>
+      <div className="h-80 overflow-y-auto border border-line rounded-lg">
+        {err ? <p className="p-6 text-sm text-red-500">{err}</p> : !data ? <div className="h-full grid place-items-center"><Spinner /></div>
+          : !data.items.length ? <p className="p-6 text-sm text-fg2 text-center">No folders or videos here.</p>
+            : data.items.map((f) => (
+              <button key={f.id} type="button" onClick={() => (f.folder ? setAt(f.id) : onPick(f))} className="w-full flex items-center gap-3 h-12 px-4 text-sm text-left hover:bg-hover">
+                <Icon name={f.folder ? 'folder' : 'movie'} size={22} className={f.folder ? 'text-fg2' : 'text-accent'} />
+                <span className="flex-1 truncate">{f.name}</span>
+                {!f.folder && <span className="text-xs text-fg2">{fmtSize(f.size)}</span>}
+                {f.folder && <Icon name="chevronRight" size={20} className="text-fg2" />}
+              </button>
+            ))}
+      </div>
+    </Modal>
+  );
+}
 
 export default function UploadDialog() {
   const { uploadOpen, setUploadOpen, cfg, notify } = useApp();
@@ -21,6 +60,7 @@ export default function UploadDialog() {
   const [status, setStatus] = useState(null);
   const [err, setErr] = useState('');
   const [form, setForm] = useState({ title: '', description: '', category: 'Entertainment', visibility: 'public', short: 'auto' });
+  const [cloudOpen, setCloudOpen] = useState(false);
   const input = useRef(null);
   const thumbInput = useRef(null);
 
@@ -39,6 +79,17 @@ export default function UploadDialog() {
     try {
       const r = await uploadWithProgress('/videos', fd, setPct);
       setId(r.id);
+    } catch (e) { setErr(e.message); }
+  };
+
+  /** A video picked from Minami Cloud is copied server-side, then processed like an upload. */
+  const startFromCloud = async (f) => {
+    setCloudOpen(false);
+    setFile({ name: f.name, cloud: true });
+    setForm((x) => ({ ...x, title: f.name.replace(/\.[^.]+$/, '').slice(0, 100) }));
+    try {
+      const r = await api.post('/videos/from-cloud', { file_id: f.id });
+      setPct(1); setId(r.id);
     } catch (e) { setErr(e.message); }
   };
 
@@ -90,7 +141,11 @@ export default function UploadDialog() {
           <button type="button" onClick={() => input.current.click()} className="w-34 h-34 w-[136px] h-[136px] rounded-full bg-chip grid place-items-center hover:bg-chip-hover"><Icon name="upload" size={64} className="text-fg2" /></button>
           <p className="text-[15px]">Drag and drop video files to upload</p>
           <p className="text-sm text-fg2">Your videos will be private until you publish them.<br />Vertical videos up to {Math.round((cfg.shortsMaxSeconds || 180) / 60)} minutes become Shorts automatically.</p>
-          <Button variant="primary" className="mt-2" onClick={() => input.current.click()}>Select files</Button>
+          <div className="flex flex-wrap justify-center gap-3 mt-2">
+            <Button variant="primary" onClick={() => input.current.click()}>Select files</Button>
+            {cfg.cloud && <Button variant="tonal" onClick={() => setCloudOpen(true)}><Icon name="cloud" size={20} />Pick from {cfg.cloud.name}</Button>}
+          </div>
+          <CloudPicker open={cloudOpen} onPick={startFromCloud} onClose={() => setCloudOpen(false)} />
           <input ref={input} type="file" accept="video/*,.mkv,.mov,.flv,.avi,.ts" hidden onChange={(e) => start(e.target.files[0])} />
         </div>
       ) : (
@@ -129,7 +184,7 @@ export default function UploadDialog() {
           <div className="md:w-[320px] shrink-0">
             <div className="rounded-lg overflow-hidden bg-chip sticky top-0">
               <div className="aspect-video bg-black grid place-items-center text-white text-sm">
-                {status?.thumb ? <img src={status.thumb} alt="" className="w-full h-full object-cover" /> : pct < 1 && !id ? `Uploading ${Math.round(pct * 100)}%` : 'Processing…'}
+                {status?.thumb ? <img src={status.thumb} alt="" className="w-full h-full object-cover" /> : !id && file?.cloud ? 'Copying from Minami Cloud…' : pct < 1 && !id ? `Uploading ${Math.round(pct * 100)}%` : 'Processing…'}
               </div>
               <div className="p-4 text-sm space-y-3">
                 <div><div className="text-xs text-fg2">Video link</div>{id ? <Link to={`/watch?v=${id}`} onClick={close} className="text-accent break-all">{location.origin}/watch?v={id}</Link> : '…'}</div>

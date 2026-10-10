@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from './Icons.jsx';
 import { IconButton, Avatar, Menu, Spinner } from './ui.jsx';
+import CloudPicker from './CloudPicker.jsx';
 import { useApp } from '../lib/app.jsx';
 import { api, upload } from '../lib/api.js';
 import { esc, fullDate, size as fmtSize, fileIcon, linkifyText } from '../lib/format.js';
@@ -157,6 +158,7 @@ export default function Composer({ init = {}, inline, onClose, onSent, frame }) 
   const [showCc, setShowCc] = useState(s.cc.length > 0);
   const [showBcc, setShowBcc] = useState(s.bcc.length > 0);
   const [showFormat, setShowFormat] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
   const [showQuote, setShowQuote] = useState(false);
   const [saveState, setSaveState] = useState('');
   const [uploading, setUploading] = useState(null);
@@ -330,6 +332,13 @@ export default function Composer({ init = {}, inline, onClose, onSent, frame }) 
         </div>
         <IconButton icon="format" label="Formatting options" active={showFormat} onClick={() => setShowFormat((f) => !f)} className="ml-2" />
         <IconButton icon="attach" label="Attach files" className="rotate-45" onClick={() => fileInput.current.click()} />
+        {app.me.suite && <IconButton icon="cloud" label="Insert files using Minami Cloud" onClick={() => setCloudOpen(true)} />}
+        <CloudPicker open={cloudOpen} mode="files" onClose={() => setCloudOpen(false)} onPick={async (files) => {
+          const total = files.reduce((n, f) => n + f.size, 0) + s.uploads.reduce((n, u) => n + u.size, 0);
+          if (total > MAX_TOTAL) throw new Error('These files are over the 25 MB attachment limit. Share a link from Minami Cloud instead.');
+          const up = await api.post('/uploads/from-cloud', { ids: files.map((f) => f.id) });
+          set({ uploads: [...s.uploads, ...up] });
+        }} />
         <IconButton icon="link" label="Insert link (Ctrl+K)" onMouseDown={(e) => e.preventDefault()} onClick={() => { const u = prompt('Link to (URL):', 'https://'); if (u && /^(https?:|mailto:)/.test(u)) { editor.current.focus(); document.execCommand('createLink', false, u); set({ html: editor.current.innerHTML }); } }} />
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
         <span className="flex-1 text-xs text-fg2 text-right pr-2">{saveState}</span>

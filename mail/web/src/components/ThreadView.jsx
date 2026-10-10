@@ -5,6 +5,7 @@ import { LabelChip } from './ThreadList.jsx';
 import Composer from './Composer.jsx';
 import SnoozeButton from './Snooze.jsx';
 import { FilterDialog } from './Settings.jsx';
+import CloudPicker from './CloudPicker.jsx';
 import { useApp } from '../lib/app.jsx';
 import { api } from '../lib/api.js';
 import { fullDate, relative, listDate, size, linkifyText, nameOrMe, who, fileIcon } from '../lib/format.js';
@@ -59,11 +60,21 @@ function TextBody({ text, collapse }) {
 const hasQuote = (m) => (m.html ? /class="(hrm_quote|gmail_quote)|<blockquote/i.test(m.html) : /^On .+wrote:\s*$/m.test(m.text) || /^>/m.test(m.text));
 const hasRemote = (html) => /<img[^>]+src=["']?https?:|url\(["']?https?:/i.test(html || '');
 
-function Attachments({ list }) {
+function Attachments({ list, messageId }) {
+  const { me, notify } = useApp();
+  const [saving, setSaving] = useState(null); // attachment id, or 'all'
   if (!list.length) return null;
+  const cloud = !!me.suite;
+  const save = async (folder) => {
+    const r = await api.post(saving === 'all' ? `/messages/${messageId}/save-to-cloud` : `/attachments/${saving}/save-to-cloud`, { folder_id: folder.id });
+    notify(`Saved ${r.saved.length === 1 ? `“${r.saved[0].name}”` : `${r.saved.length} files`} to “${r.folder}”`, { label: 'Open', onClick: () => window.open(r.url, '_blank') });
+  };
   return (
     <div className="mt-4 pt-4 border-t border-line">
-      <div className="text-sm font-medium mb-3">{list.length} attachment{list.length > 1 ? 's' : ''}</div>
+      <div className="text-sm font-medium mb-3 flex items-center gap-2">
+        <span>{list.length} attachment{list.length > 1 ? 's' : ''}</span>
+        {cloud && list.length > 1 && <button type="button" onClick={() => setSaving('all')} className="ml-auto flex items-center gap-1.5 text-xs text-fg2 hover:text-accent font-normal" title="Save all to Minami Cloud"><Icon name="cloudUpload" size={18} />Save all to Cloud</button>}
+      </div>
       <div className="flex flex-wrap gap-3">
         {list.map((a) => {
           const ic = fileIcon(a.content_type, a.filename);
@@ -75,10 +86,11 @@ function Attachments({ list }) {
                 <span className="text-white text-[9px] font-bold px-1 rounded" style={{ background: ic.color }}>{ic.label}</span>
                 <span className="truncate flex-1" title={a.filename}>{a.filename}</span>
               </div>
-              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex flex-col items-center justify-center gap-2 text-white text-xs">
+              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition flex flex-col items-center justify-center gap-2 text-white text-xs">
                 <span className="px-2 text-center line-clamp-2">{a.filename}</span><span>{size(a.size)}</span>
                 <div className="flex gap-2">
                   <a href={`${a.url}?download=1`} title="Download" className="w-9 h-9 grid place-items-center rounded-full bg-white/20 hover:bg-white/30"><Icon name="download" /></a>
+                  {cloud && <button type="button" title="Save to Minami Cloud" onClick={() => setSaving(a.id)} className="w-9 h-9 grid place-items-center rounded-full bg-white/20 hover:bg-white/30"><Icon name="cloudUpload" /></button>}
                   <a href={a.url} target="_blank" rel="noreferrer" title="Open" className="w-9 h-9 grid place-items-center rounded-full bg-white/20 hover:bg-white/30"><Icon name="openNew" /></a>
                 </div>
               </div>
@@ -86,6 +98,72 @@ function Attachments({ list }) {
           );
         })}
       </div>
+      <CloudPicker open={!!saving} mode="folder" onPick={save} onClose={() => setSaving(null)} />
+    </div>
+  );
+}
+
+const ANSWERS = [['accepted', 'Yes'], ['tentative', 'Maybe'], ['declined', 'No']];
+
+/** Meeting invitation: when, where, who — with Yes / Maybe / No and "Add to calendar" (Mirai Calendar). */
+function InviteCard({ m }) {
+  const { me, notify } = useApp();
+  const inv = m.invite;
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (me.suite && !m.is_me) api.get(`/messages/${m.id}/invite`).then(setSt).catch(() => setSt({ exists: false })); }, [m.id, m.is_me, me.suite]);
+  const d = new Date(inv.start);
+  const when = inv.all_day
+    ? new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+    : `${d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} · ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} – ${new Date(inv.end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}`;
+  const act = async (response) => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/messages/${m.id}/invite`, response ? { response } : {});
+      setSt({ exists: !!r.event, event: r.event });
+      notify(r.status === 'cancelled' ? 'Removed from your calendar' : r.status === 'reply_recorded' ? 'Reply recorded in your calendar'
+        : response ? `${ANSWERS.find((a) => a[0] === response)[1]} — ${inv.organizer ? `${inv.organizer.name || inv.organizer.email} was told` : 'saved'}${r.mail?.error ? ` (but the reply email failed: ${r.mail.error})` : ''}`
+          : 'Added to your calendar', r.event ? { label: 'View', onClick: () => window.open(r.event.url, '_blank') } : null);
+    } catch (e) { notify(e.message); } finally { setBusy(false); }
+  };
+  const mine = st?.event?.status;
+  const isReply = inv.method === 'REPLY';
+  const replier = isReply && inv.attendees[0];
+  return (
+    <div className="mt-4 sm:ml-[52px] rounded-2xl border border-line overflow-hidden max-w-xl">
+      <div className="flex gap-4 p-4">
+        <div className="w-14 shrink-0 rounded-xl overflow-hidden text-center border border-line">
+          <div className="bg-[#ea4335] text-white text-[10px] font-semibold py-0.5 uppercase">{d.toLocaleDateString([], { month: 'short', ...(inv.all_day ? { timeZone: 'UTC' } : {}) })}</div>
+          <div className="text-2xl py-1">{inv.all_day ? d.getUTCDate() : d.getDate()}</div>
+        </div>
+        <div className="min-w-0 flex-1 text-sm">
+          <div className={`text-base font-medium ${inv.cancelled ? 'line-through' : ''}`}>{inv.title}</div>
+          {inv.cancelled && <div className="text-danger text-xs font-medium mt-0.5">This event has been cancelled</div>}
+          {replier && <div className="text-xs mt-0.5">{replier.name || replier.email} answered <b>{{ accepted: 'Yes', tentative: 'Maybe', declined: 'No' }[replier.status] || replier.status}</b></div>}
+          <div className="text-fg2 mt-1 flex items-start gap-2"><Icon name="calendar" size={16} className="mt-0.5 shrink-0" />{when}{inv.recurring && ' · repeats'}</div>
+          {inv.location && <div className="text-fg2 mt-1 flex items-start gap-2"><Icon name="place" size={16} className="mt-0.5 shrink-0" /><span className="break-words">{inv.location}</span></div>}
+          {inv.attendees.length > 0 && <div className="text-fg2 mt-1 flex items-start gap-2"><Icon name="people" size={16} className="mt-0.5 shrink-0" /><span className="line-clamp-2">{inv.attendees.map((a) => a.name || a.email).join(', ')}</span></div>}
+        </div>
+      </div>
+      {me.suite && !m.is_me && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-read border-t border-line text-sm">
+          {inv.cancelled || isReply ? (
+            <Button variant="tonal" disabled={busy || (inv.cancelled && !st?.exists)} onClick={() => act()}>{inv.cancelled ? (st?.exists ? 'Remove from calendar' : 'Not in your calendar') : 'Update calendar'}</Button>
+          ) : (
+            <>
+              <span className="mr-1">Going?</span>
+              {ANSWERS.map(([k, l]) => (
+                <button type="button" key={k} disabled={busy} onClick={() => act(k)}
+                  className={`h-9 px-4 rounded-full border text-sm ${mine === k ? 'bg-nav border-transparent font-medium' : 'border-line hover:bg-hover'}`}>{mine === k && <Icon name="check" size={16} className="inline mr-1 -mt-0.5" />}{l}</button>
+              ))}
+              <span className="flex-1" />
+              {st?.exists
+                ? <a href={st.event.url} target="_blank" rel="noreferrer" className="text-accent text-sm">View in Calendar</a>
+                : <Button variant="text" disabled={busy || !st} onClick={() => act()}><Icon name="calendar" size={18} />Add to calendar</Button>}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -109,7 +187,7 @@ function Details({ m }) {
 }
 
 function Message({ m, me, expanded, onToggle, onReply, onForward, threadFolder, imagesAlways, onStar }) {
-  const { act, notify, settings } = useApp();
+  const { act, notify, settings, me: app } = useApp();
   const [showDetails, setShowDetails] = useState(false);
   const [showQuote, setShowQuote] = useState(false);
   const [imgs, setImgs] = useState(imagesAlways);
@@ -152,6 +230,11 @@ function Message({ m, me, expanded, onToggle, onReply, onForward, threadFolder, 
                 threadFolder !== 'spam' && !m.is_me && { label: `Report spam`, icon: 'spam', onClick: () => act({ action: 'spam', message_ids: [m.id], message: 'Message marked as spam.', undo: 'notspam' }) },
                 { label: 'Mark unread from here', icon: 'markunread', onClick: () => act({ action: 'unread', message_ids: [m.id] }).then(() => notify('Marked as unread.')) },
                 { divider: true },
+                app.suite && !m.is_me && { label: `Add ${who(m.from)} to Contacts`, icon: 'personAdd', onClick: async () => {
+                  const r = await api.get(`/contacts/lookup?email=${encodeURIComponent(m.from.address)}`).catch(() => null);
+                  const c = r?.exists ? r : await api.post('/contacts/add', { name: m.from.name, email: m.from.address }).catch((e) => { notify(e.message); return null; });
+                  if (c) notify(r?.exists ? 'Already in your contacts' : 'Added to Contacts', { label: 'Open', onClick: () => window.open(c.url, '_blank') });
+                } },
                 { label: 'Print', icon: 'print', onClick: () => window.print() },
                 { label: 'Show original', icon: 'draft', onClick: () => window.open(`/api/messages/${m.id}/original`, '_blank') },
               ]} />
@@ -172,13 +255,14 @@ function Message({ m, me, expanded, onToggle, onReply, onForward, threadFolder, 
           <button type="button" className="text-accent" onClick={async () => { await api.patch('/settings', { settings: { ...settings, images: 'always' } }); setImgs(true); notify('Images will always be displayed. Change this in Settings.'); }}>Always display images</button>
         </div>
       )}
+      {m.invite && <InviteCard m={m} />}
       <div className="mt-4 sm:ml-[52px]">
         {m.html ? <HtmlBody html={m.html} allowRemote={imgs} collapseQuotes={!showQuote} /> : <TextBody text={m.text || ''} collapse={!showQuote} />}
         {hasQuote(m) && (
           <button type="button" title={showQuote ? 'Hide expanded content' : 'Show trimmed content'} onClick={() => setShowQuote((s) => !s)}
             className="mt-2 px-1.5 h-3 leading-[0] rounded-sm bg-chip hover:bg-line text-fg2 text-base">⋯</button>
         )}
-        <Attachments list={m.attachments} />
+        <Attachments list={m.attachments} messageId={m.id} />
       </div>
     </div>
   );
