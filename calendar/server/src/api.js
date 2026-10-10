@@ -140,7 +140,7 @@ api.get('/events', (req, res) => {
     if (want && !want.has(c.id)) continue;
     const rows = db.prepare(`SELECT * FROM objects WHERE coll_id = ? AND component = 'VEVENT' AND start_at < ? AND end_at >= ?`).all(c.id, to, from - 864e5);
     for (const o of rows) {
-      try { out.push(...expand(o.data, from, to, { obj: o, calendar: c, tz: c.timezone || tz })); } catch (e) { console.warn('[calendar] skip broken event', o.id, e.message); }
+      try { out.push(...expand(o.data, from, to, { obj: o, calendar: c, tz: c.timezone || tz, email: String(req.user.email).toLowerCase() })); } catch (e) { console.warn('[calendar] skip broken event', o.id, e.message); }
     }
   }
   if (settingsOf(req.user).birthdays !== false && (!want || want.has('birthdays'))) out.push(...birthdays(req.user, from, to));
@@ -152,7 +152,7 @@ api.get('/events/:id', (req, res) => {
   const { obj, coll } = loadEvent(req.user, req.params.id);
   const { master } = components(parseCalendar(obj.data));
   const ev = new ICAL.Event(master);
-  res.json(eventJson(master, { start: timeToMs(ev.startDate, userTz(req.user)), end: timeToMs(ev.endDate || ev.startDate, userTz(req.user)), obj, calendar: coll, tz: userTz(req.user) }));
+  res.json(eventJson(master, { start: timeToMs(ev.startDate, userTz(req.user)), end: timeToMs(ev.endDate || ev.startDate, userTz(req.user)), obj, calendar: coll, tz: userTz(req.user), email: String(req.user.email).toLowerCase() }));
 });
 
 api.get('/search', (req, res) => {
@@ -164,7 +164,7 @@ api.get('/search', (req, res) => {
   for (const o of rows) {
     const coll = db.prepare('SELECT * FROM collections WHERE id = ?').get(o.coll_id);
     // Show the next occurrence (or the last one for past series).
-    const occ = expand(o.data, Math.max(o.start_at, now() - 864e5 * 365), Math.min(o.end_at, now() + 864e5 * 366) + 1, { obj: o, calendar: coll, tz });
+    const occ = expand(o.data, Math.max(o.start_at, now() - 864e5 * 365), Math.min(o.end_at, now() + 864e5 * 366) + 1, { obj: o, calendar: coll, tz, email: String(req.user.email).toLowerCase() });
     const next = occ.find((e) => e.end >= now()) || occ[occ.length - 1];
     if (next) out.push(next);
     else { const { master } = components(parseCalendar(o.data)); out.push(eventJson(master, { start: o.start_at, end: o.end_at, obj: o, calendar: coll, tz })); }

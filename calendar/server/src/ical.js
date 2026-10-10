@@ -174,7 +174,7 @@ function rruleOut(comp) {
 }
 
 /** One event (or one occurrence of a series) for the web app. */
-export function eventJson(comp, { start, end, recurrenceId, obj, calendar, tz }) {
+export function eventJson(comp, { start, end, recurrenceId, obj, calendar, tz, email }) {
   const allDay = comp.getFirstPropertyValue('dtstart')?.isDate || false;
   const org = comp.getFirstProperty('organizer');
   const alarms = comp.getAllSubcomponents('valarm').map((a) => {
@@ -193,6 +193,8 @@ export function eventJson(comp, { start, end, recurrenceId, obj, calendar, tz })
     transparency: String(comp.getFirstPropertyValue('transp') || 'OPAQUE').toLowerCase(),
     organizer: org ? { email: String(org.getFirstValue()).replace(/^mailto:/i, '').toLowerCase(), name: org.getParameter('cn') || '' } : null,
     attendees: people(comp), reminders: alarms,
+    // The signed-in person's answer when someone else organised the event.
+    my_status: email && org && String(org.getFirstValue()).replace(/^mailto:/i, '').toLowerCase() !== email ? (people(comp).find((p) => p.email === email)?.status || null) : null,
   };
 }
 
