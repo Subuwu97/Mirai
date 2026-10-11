@@ -18,6 +18,9 @@ export const APPS = [
   { name: 'cloud', dir: 'cloud/server', port: 4300, skip: ['tmp'] },
   { name: 'calendar', dir: 'calendar/server', port: 4500, skip: [] },
 ];
+// Hikari by Mirai, when it's installed next to the suite (../hikari) or HIKARI_DIR points at it.
+const hikariServer = path.resolve(root, process.env.HIKARI_DIR || path.join('..', 'hikari'), 'server');
+if (fs.existsSync(path.join(hikariServer, '.env'))) APPS.push({ name: 'hikari', dir: path.relative(root, hikariServer), port: 4700, skip: ['tmp'] });
 
 export function readEnv(file) {
   const out = {};

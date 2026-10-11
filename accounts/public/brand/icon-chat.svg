@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>
+<linearGradient id="hr" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#00E5FF"/><stop offset=".55" stop-color="#6366FF"/><stop offset="1" stop-color="#B388FF"/></linearGradient>
+<radialGradient id="hs" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".35" stop-color="#C9F7FF"/><stop offset=".7" stop-color="#7DD3FC"/><stop offset="1" stop-color="#6366FF"/></radialGradient>
+<filter id="hg" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<circle cx="50" cy="50" r="29" fill="none" stroke="url(#hr)" stroke-width="7" filter="url(#hg)"/>
+<path d="M50 3 C52.5 36 64 47.5 89 50 C64 52.5 52.5 64 50 97 C47.5 64 36 52.5 11 50 C36 47.5 47.5 36 50 3Z" fill="url(#hs)" filter="url(#hg)"/>
+</svg>

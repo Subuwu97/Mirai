@@ -8,6 +8,7 @@ Self-hosted apps that share one Google-style account:
 - **Minami Cloud** — a Google Drive–style file store with folders, sharing links, previews and WebDAV
 - **Mirai Photos** — phone backup, timeline, albums, people and places, stored in Minami Cloud
 - **Mirai Calendar** and **Mirai Contacts** — with CalDAV/CardDAV sync for iPhone, Android and Thunderbird
+- **Hikari by Mirai** (optional, [its own repo](https://github.com/Subuwu97/hikari)) — Discord-style chat with servers, voice, video and screen share
 
 Sign in once and you're signed into all of them (and any other app you register — Mirai, Tohoku, Aria…).
 
@@ -183,12 +184,38 @@ Photos lives in the `Photos` folder of Minami Cloud and counts toward the same s
 | Mail | A new message lands in your Inbox (not spam or filtered away). Messages in one conversation replace each other |
 | Minami Cloud | Someone shares a file or folder with you |
 | Calendar | Event reminders (each event's *Notification* times) |
+| Hikari | Direct messages, @mentions (following each server's and channel's notification settings), friend requests and incoming calls |
 
 Invitations and replies to them arrive as email, so they show up as Mail notifications rather than twice. Mirai Account keeps the list for 90 days.
 
 **Pop-up notifications on your devices:** open the bell → ⚙ → turn on *This device*. They then show up even when the app is closed (Web Push, with keys that setup generates; nothing goes through a third-party notification service except the browser's own push relay). Turning it on in one app covers all of them on that device, and the per-app switches choose which apps may pop up. Browsers allow this only over **HTTPS** (or on `localhost`), and on iPhone/iPad only for apps added to the Home Screen (iOS 16.4+).
 
 **Install the apps:** every app can be installed from the browser: *Install app* in Chrome/Edge, *Add to Home Screen* on phones. Installed apps get their own icon and window, start even without a connection (your mail, files and videos still need one), and show the unread count on the app icon where the system supports it. On Android, the installed **Photos**, **Minami Cloud** and **Tsunami** appear in the share sheet: share photos to back them up, any file to save it to My Drive, or a video to upload it.
+
+## Hikari by Mirai (chat, voice and video)
+
+Hikari lives in its own repo: [github.com/Subuwu97/hikari](https://github.com/Subuwu97/hikari). It's a Discord-style app with:
+- servers, channels, roles and permissions, threads, forums and polls;
+- DMs and group calls, voice channels and stages, camera and screen share;
+- bots with slash commands, and webhooks.
+
+You sign in with your Mirai Account, and its notifications show up in the bell.
+
+To add it, clone it **next to** this folder and run setup again:
+
+```
+cd ..  &&  git clone https://github.com/Subuwu97/hikari  &&  cd mirai
+npm run setup          # registers Hikari, writes hikari/server/.env, installs and builds it
+npm start              # now also starts Hikari on http://localhost:4700
+```
+
+Once it's set up, the rest of the suite picks it up:
+- `npm start` and `npm run dev` start it.
+- `npm run backup` includes it.
+- `--domain` adds a `hikari.<domain>` site to the Caddyfile (or use `--hikari-url`).
+- It appears in every app's launcher.
+
+Voice and video go directly between browsers. For callers on other networks, set up a TURN server (see Hikari's README). Use `--hikari-dir` if you cloned it somewhere else.
 
 ## What's in Mirai Account
 

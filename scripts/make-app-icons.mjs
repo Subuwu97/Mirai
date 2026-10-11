@@ -11,7 +11,7 @@ let chromium;
 try { ({ chromium } = await import('playwright')); } catch {
   console.error('Playwright is needed: npm i -D playwright && npx playwright install chromium'); process.exit(1);
 }
-const apps = { tsunami: 'icon-video', mail: 'icon-mail', cloud: 'icon-cloud', photos: 'icon-photos', calendar: 'icon-calendar', contacts: 'icon-contacts', account: 'icon-account' };
+const apps = { tsunami: 'icon-video', mail: 'icon-mail', cloud: 'icon-cloud', photos: 'icon-photos', calendar: 'icon-calendar', contacts: 'icon-contacts', hikari: 'icon-chat', account: 'icon-account' };
 fs.mkdirSync(path.join(B, 'png'), { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage();
@@ -22,7 +22,7 @@ for (const [app, icon] of Object.entries(apps)) {
   for (const [suffix, size, inner, radius] of [['192', 192, 0.72, 0.22], ['512', 512, 0.72, 0.22], ['maskable-512', 512, 0.58, 0], ['180', 180, 0.7, 0]]) {
     await page.setViewportSize({ width: size, height: size });
     await page.setContent(`<body style="margin:0;background:transparent"><div style="width:${size}px;height:${size}px;border-radius:${radius * size}px;
-      background:radial-gradient(circle at 30% 20%,#2b3263 0%,#1A1F3D 70%);display:grid;place-items:center">
+      background:${app === 'hikari' ? 'radial-gradient(circle at 50% 45%,#1b2350 0%,#0A0F24 70%)' : 'radial-gradient(circle at 30% 20%,#2b3263 0%,#1A1F3D 70%)'};display:grid;place-items:center">
       <img src="${uri}" style="width:${inner * size}px;height:${inner * size}px"></div></body>`);
     await page.screenshot({ path: path.join(B, 'png', `${app}-${suffix}.png`), omitBackground: true });
   }
