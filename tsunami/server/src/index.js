@@ -9,6 +9,7 @@ import { extras } from './extras.js';
 import { admin } from './admin.js';
 import { db } from './db.js';
 import { resumePending } from './media.js';
+import { warmUp } from './hwaccel.js';
 import { startLiveServer } from './live.js';
 
 const app = express();
@@ -59,6 +60,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
 
 app.listen(config.port, config.host, () => {
   console.log(`[tsunami] ${config.publicUrl} (listening ${config.host}:${config.port}) — accounts: ${config.accountsUrl}`);
+  warmUp(); // find the GPU encoder now, so the first upload doesn't wait for the test
   resumePending();
   startLiveServer();
 });

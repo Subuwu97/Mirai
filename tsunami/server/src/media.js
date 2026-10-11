@@ -6,6 +6,7 @@ import { config, MEDIA_DIR } from './config.js';
 import { db, now } from './db.js';
 import { run, makeThumb as ffThumb } from '../../../shared/media.js';
 import { announceVideo } from './notify.js';
+import { videoProfile, inputArgs, encoderArgs, CPU } from './hwaccel.js';
 
 export const videoDir = (id) => path.join(MEDIA_DIR, 'videos', id);
 
@@ -28,7 +29,9 @@ export async function probe(file) {
   const tags = Object.fromEntries(Object.entries({ ...(a?.tags || {}), ...(info.format?.tags || {}) }).map(([k, x]) => [k.toLowerCase(), String(x)]));
   const subtitles = info.streams.filter((x) => x.codec_type === 'subtitle' && ['subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text'].includes(x.codec_name))
     .map((x, i) => ({ n: info.streams.filter((y) => y.codec_type === 'subtitle').indexOf(x), i, lang: x.tags?.language || 'und', title: x.tags?.title || '' }));
-  return { width, height, duration, hasAudio: !!a, hasVideo: !!v, cover: cover ? cover.index : null, tags, subtitles };
+  const [fn, fd] = String(v?.avg_frame_rate || v?.r_frame_rate || '30/1').split('/').map(Number);
+  const fps = fn && fd ? Math.min(120, Math.max(1, fn / fd)) : 30;
+  return { width, height, duration, fps, hasAudio: !!a, hasVideo: !!v, cover: cover ? cover.index : null, tags, subtitles };
 }
 
 /** Music uploads become videos: the album cover (or an animated waveform) over the audio, at 1080p. */
@@ -66,6 +69,49 @@ export function renditionsFor(width, height) {
   let r = LADDER.filter((l) => l.p <= Math.min(short, config.maxRendition));
   if (!r.length) r = [{ p: short - (short % 2), kbps: 400 }];
   return r.slice(0, 6); // a 4K upload gets 2160p down to 360p, so slow connections still play smoothly
+}
+
+/** One ffmpeg run that encodes every rendition into HLS, with the given encoder profile. */
+function hlsArgs(src, out, meta, rs, p) {
+  const vertical = meta.height > meta.width;
+  const tail = p.tail || '';
+  const split = `[0:v]split=${rs.length}${rs.map((_, i) => `[s${i}]`).join('')}`;
+  const scales = rs.map((r, i) => `[s${i}]scale=${vertical ? `${r.p}:-2` : `-2:${r.p}`}${tail}[v${i}]`);
+  const args = ['-y', '-hide_banner', '-nostats', ...inputArgs(p), '-i', src, '-filter_complex', [split, ...scales].join(';')];
+  rs.forEach((r, i) => {
+    args.push('-map', `[v${i}]`, `-b:v:${i}`, `${r.kbps}k`, `-maxrate:v:${i}`, `${Math.round(r.kbps * 1.1)}k`, `-bufsize:v:${i}`, `${r.kbps * 2}k`);
+  });
+  if (meta.hasAudio) rs.forEach(() => args.push('-map', '0:a:0'));
+  // A keyframe every 2 seconds on every encoder, so all renditions switch cleanly at segment boundaries.
+  const gop = String(Math.round((meta.fps || 30) * 2));
+  args.push(...encoderArgs(p), '-g', gop, '-keyint_min', gop, '-force_key_frames', 'expr:gte(t,n_forced*2)');
+  if (p.id === 'cpu') args.push('-sc_threshold', '0');
+  if (p.id === 'nvenc') args.push('-forced-idr', '1', '-no-scenecut', '1');
+  if (meta.hasAudio) args.push('-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '48000');
+  args.push(
+    '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', '-hls_flags', 'independent_segments',
+    '-hls_segment_filename', path.join(out, 'v%v', 'seg_%04d.ts'),
+    '-master_pl_name', 'master.m3u8',
+    '-var_stream_map', rs.map((_, i) => (meta.hasAudio ? `v:${i},a:${i}` : `v:${i}`)).join(' '),
+    '-progress', 'pipe:1',
+    path.join(out, 'v%v', 'index.m3u8'),
+  );
+  return args;
+}
+
+/** Progress from ffmpeg's -progress output, saved as a percentage. */
+function progress(videoId, duration) {
+  let last = 0;
+  return (chunk) => {
+    const m = chunk.match(/out_time_us=(\d+)/g);
+    if (!m || !duration) return;
+    const sec = Number(m[m.length - 1].split('=')[1]) / 1e6;
+    const pct = Math.min(99, (sec / duration) * 100);
+    if (pct - last >= 1) {
+      last = pct;
+      db.prepare('UPDATE videos SET progress = ? WHERE id = ?').run(Math.round(pct), videoId);
+    }
+  };
 }
 
 const makeThumb = (src, dest, at) => ffThumb(config.ffmpeg, src, dest, { at: Math.max(0, at), maxWidth: 1280 });
@@ -126,42 +172,30 @@ async function transcode(video) {
   fs.mkdirSync(out, { recursive: true });
 
   const rs = renditionsFor(meta.width, meta.height);
-  const vertical = meta.height > meta.width;
-  const split = `[0:v]split=${rs.length}${rs.map((_, i) => `[s${i}]`).join('')}`;
-  const scales = rs.map((r, i) => `[s${i}]scale=${vertical ? `${r.p}:-2` : `-2:${r.p}`}[v${i}]`);
-  const args = ['-y', '-hide_banner', '-nostats', '-i', src, '-filter_complex', [split, ...scales].join(';')];
-  rs.forEach((r, i) => {
-    args.push('-map', `[v${i}]`, `-b:v:${i}`, `${r.kbps}k`, `-maxrate:v:${i}`, `${Math.round(r.kbps * 1.1)}k`, `-bufsize:v:${i}`, `${r.kbps * 2}k`);
-  });
-  if (meta.hasAudio) rs.forEach(() => args.push('-map', '0:a:0'));
-  args.push('-c:v', config.videoEncoder, '-pix_fmt', 'yuv420p');
-  if (config.videoEncoder === 'libx264') args.push('-preset', 'veryfast', '-profile:v', 'high');
-  else if (config.videoEncoder.includes('nvenc')) args.push('-preset', 'p4');
-  args.push('-force_key_frames', 'expr:gte(t,n_forced*2)', '-sc_threshold', '0');
-  if (meta.hasAudio) args.push('-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-ar', '48000');
-  args.push(
-    '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', '-hls_flags', 'independent_segments',
-    '-hls_segment_filename', path.join(out, 'v%v', 'seg_%04d.ts'),
-    '-master_pl_name', 'master.m3u8',
-    '-var_stream_map', rs.map((_, i) => (meta.hasAudio ? `v:${i},a:${i}` : `v:${i}`)).join(' '),
-    '-progress', 'pipe:1',
-    path.join(out, 'v%v', 'index.m3u8'),
-  );
+  const profile = await videoProfile();
+  const encode = (p) => {
+    fs.rmSync(out, { recursive: true, force: true });
+    fs.mkdirSync(out, { recursive: true });
+    return run(config.ffmpeg, hlsArgs(src, out, meta, rs, p), { onStdout: progress(video.id, meta.duration) });
+  };
+  try {
+    await encode(profile);
+  } catch (e) {
+    if (!profile.gpu) throw e;
+    if (profile.hwDecode) {
+      // Some formats can't be decoded by the GPU (e.g. 10-bit or unusual codecs): keep GPU encoding, decode on the CPU.
+      try { await encode({ ...profile, hwDecode: false }); return finish(video, dir); } catch { /* fall through to the CPU */ }
+    }
+    // A GPU can refuse some inputs (odd sizes, 10-bit, too many encode sessions); the CPU always manages.
+    console.warn(`[transcode] ${video.id}: ${profile.label} failed (${e.message.slice(0, 200)}); retrying on the CPU`);
+    db.prepare('UPDATE videos SET progress = 0 WHERE id = ?').run(video.id);
+    await encode(CPU);
+  }
 
-  let last = 0;
-  await run(config.ffmpeg, args, {
-    onStdout: (chunk) => {
-      const m = chunk.match(/out_time_us=(\d+)/g);
-      if (!m || !meta.duration) return;
-      const sec = Number(m[m.length - 1].split('=')[1]) / 1e6;
-      const pct = Math.min(99, (sec / meta.duration) * 100);
-      if (pct - last >= 1) {
-        last = pct;
-        db.prepare('UPDATE videos SET progress = ? WHERE id = ?').run(Math.round(pct), video.id);
-      }
-    },
-  });
+  finish(video, dir);
+}
 
+function finish(video, dir) {
   db.prepare(`UPDATE videos SET status = 'ready', progress = 100, error = NULL, published_at = COALESCE(published_at, ?) WHERE id = ?`)
     .run(now(), video.id);
   fs.rm(path.join(dir, 'source-video.mp4'), { force: true }, () => {});

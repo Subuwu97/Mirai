@@ -71,7 +71,7 @@ function Overview() {
         <Stat label="Total views" value={compact(data.views)} sub={`${compact(data.views_24h)} in the last 6 hours`} />
         <Stat label="Open reports" value={data.open_reports} to="/admin/reports" />
         <Stat label="Live now" value={data.live_now} sub={`${data.watching_now} people on watch pages`} to="/admin/live" />
-        <Stat label="Processing queue" value={data.queue.active + data.queue.waiting} sub={`${data.queue.active} running · ${data.queue.waiting} waiting · ${v.failed || 0} failed`} to="/admin/videos?status=processing" />
+        <Stat label="Processing queue" value={data.queue.active + data.queue.waiting} sub={`${data.queue.active} running · ${data.queue.waiting} waiting · ${v.failed || 0} failed${data.encoder ? ` · ${data.encoder.gpu ? '⚡ ' : ''}${data.encoder.label}` : ''}`} to="/admin/videos?status=processing" />
         <Stat label="Media storage" value={bytes(data.storage_bytes)} />
       </div>
       <div className="rounded-xl border border-line p-5">

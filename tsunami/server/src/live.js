@@ -8,6 +8,10 @@ import { config, MEDIA_DIR } from './config.js';
 import { db, now, newId } from './db.js';
 import { enqueue, videoDir } from './media.js';
 import { announceLive } from './notify.js';
+import { videoProfile, encoderArgs, inputArgs } from './hwaccel.js';
+
+let liveProfile = null;
+if (config.liveTranscode) videoProfile().then((p) => { liveProfile = p; }).catch(() => {});
 
 const running = new Map();   // streamKey -> { streamId, proc, sessionId }
 let nms = null;
@@ -56,11 +60,13 @@ function startPackager(key, channel, sessionId) {
   const dir = liveDir(streamId);
   fs.mkdirSync(dir, { recursive: true });
   const input = `rtmp://127.0.0.1:${config.rtmpPort}/live/${key}`;
-  const codec = config.liveTranscode
-    ? ['-c:v', config.videoEncoder, ...(config.videoEncoder === 'libx264' ? ['-preset', 'veryfast', '-tune', 'zerolatency'] : []),
+  // Re-encoding (LIVE_TRANSCODE=true) uses the same GPU as uploads when there is one.
+  const hw = config.liveTranscode ? liveProfile : null;
+  const codec = hw
+    ? [...encoderArgs(hw), ...(hw.id === 'cpu' ? ['-tune', 'zerolatency'] : []), ...(hw.tail ? ['-vf', hw.tail.slice(1)] : []),
       '-b:v', '4500k', '-maxrate', '4500k', '-bufsize', '9000k', '-g', '60', '-c:a', 'aac', '-b:a', '160k']
     : ['-c', 'copy'];
-  const args = ['-hide_banner', '-loglevel', 'error', '-i', input,
+  const args = ['-hide_banner', '-loglevel', 'error', ...(hw ? inputArgs(hw, { hwDecode: false }) : []), '-i', input,
     '-map', '0:v:0', '-map', '0:a:0?', ...codec,
     '-f', 'hls', '-hls_time', '2', '-hls_list_size', '10',
     '-hls_flags', 'delete_segments+independent_segments+program_date_time',

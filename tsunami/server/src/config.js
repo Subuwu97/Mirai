@@ -29,7 +29,7 @@ export const config = {
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB || 8192),
   ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
   ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
-  videoEncoder: process.env.VIDEO_ENCODER || 'libx264', // e.g. h264_nvenc on an NVIDIA box
+  videoEncoder: process.env.VIDEO_ENCODER || 'auto', // auto = fastest working GPU (NVENC, Quick Sync, AMF/VAAPI, VideoToolbox), else CPU
   transcodeConcurrency: Number(process.env.TRANSCODE_CONCURRENCY || 1),
   maxRendition: Number(process.env.MAX_RENDITION || 2160), // up to 4K; lower it on slow CPUs
   shortsMaxSeconds: Number(process.env.SHORTS_MAX_SECONDS || 180),

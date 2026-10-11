@@ -8,6 +8,7 @@ import { MEDIA_DIR } from './config.js';
 import { db, now, newChannelId, newStreamKey } from './db.js';
 import { requireAdmin, uniqueHandle } from './auth.js';
 import { enqueue, videoDir, queueState } from './media.js';
+import { encoderInfo } from './hwaccel.js';
 import { card } from './api.js';
 import { endStream, viewerCount } from './live.js';
 import { watcherCount } from './stats.js';
@@ -45,6 +46,7 @@ admin.get('/overview', (req, res) => {
     live_now: one(`SELECT COUNT(*) n FROM live_streams WHERE status = 'live'`).n,
     watching_now: watcherCount(),
     queue: queueState(),
+    encoder: encoderInfo(),
     storage_bytes: dirSize(MEDIA_DIR),
     recent_uploads: db.prepare(`${ADMIN_VIDEO} ORDER BY v.created_at DESC LIMIT 8`).all().map(videoRow),
   });

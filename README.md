@@ -322,7 +322,10 @@ Discovery document: `http://<accounts-host>:4000/.well-known/openid-configuratio
 
 Everything lives in `accounts/.env`, `tsunami/server/.env`, `mail/server/.env`, `cloud/server/.env` (Cloud + Photos) and `calendar/server/.env` (Calendar + Contacts). Setup writes them all. The apps sign requests to each other with a shared `SUITE_SECRET`. Common knobs:
 
-- `VIDEO_ENCODER=h264_nvenc` — GPU transcoding on NVIDIA
+- `VIDEO_ENCODER` — `auto` (default) uses the fastest GPU that works, for both encoding and decoding: NVIDIA NVENC, Intel Quick Sync, AMD (AMF on Windows, VAAPI on Linux) or Apple VideoToolbox. Otherwise it uses the CPU. Force one with `nvenc`, `qsv`, `amf`, `vaapi`, `videotoolbox` or `cpu`.
+  - Tsunami tests the GPU with a tiny encode at startup. The result shows in the log (`[transcode] video encoder: …`) and in the Admin panel's *Processing queue* card.
+  - If a GPU job fails (an unusual format, or too many encodes at once), that video is redone on the CPU.
+  - You need graphics drivers and an ffmpeg built with GPU support. Ubuntu's ffmpeg package includes NVENC, Quick Sync and VAAPI. On Linux, also install `intel-media-va-driver` (Intel) or `mesa-va-drivers` (AMD), and add your user to the `render` group. On Windows, the gyan.dev builds (`winget install Gyan.FFmpeg`) include NVENC, Quick Sync and AMF.
 - `TRANSCODE_CONCURRENCY`, `MAX_RENDITION` (default 2160; 4K transcoding is slow on a CPU, so use `1080` on small machines), `MAX_UPLOAD_MB`, `SHORTS_MAX_SECONDS`
 - Cloud: `QUOTA_GB`, `MAX_UPLOAD_MB`, `TRASH_DAYS`, `CLOUD_NAME`, `PHOTOS_ENABLED=false`, `GEOCODE=false`
 - Calendar: `DEFAULT_TIMEZONE` (otherwise the server's time zone)

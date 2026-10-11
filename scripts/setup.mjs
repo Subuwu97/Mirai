@@ -194,7 +194,8 @@ writeEnv(tsuEnvFile, {
   TRUST_PROXY: proxied(tsunamiUrl, tsuEnv),
   ACCOUNTS_INTERNAL_URL: internalUrl(accountsUrl, 4000),
   RTMP_PORT: tsuEnv.RTMP_PORT || 1935,
-  VIDEO_ENCODER: tsuEnv.VIDEO_ENCODER || 'libx264',
+  // auto = the fastest working GPU (NVENC, Quick Sync, AMF/VAAPI, VideoToolbox), else the CPU. libx264 was the old default.
+  VIDEO_ENCODER: !tsuEnv.VIDEO_ENCODER || tsuEnv.VIDEO_ENCODER === 'libx264' ? 'auto' : tsuEnv.VIDEO_ENCODER,
   MAX_UPLOAD_MB: tsuEnv.MAX_UPLOAD_MB || 8192,
   MAX_RENDITION: tsuEnv.MAX_RENDITION || 2160,
   SUITE_SECRET: suiteSecret,

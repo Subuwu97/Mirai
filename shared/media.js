@@ -3,15 +3,17 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-export function run(cmd, args, { onStdout } = {}) {
+export function run(cmd, args, { onStdout, timeout } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
+    // Optional time limit (ms), e.g. for hardware tests where a broken driver can hang.
+    const timer = timeout ? setTimeout(() => { err += '\ntimed out'; p.kill('SIGKILL'); }, timeout) : null;
     p.stdout.on('data', (d) => { out += d; onStdout?.(String(d)); });
     p.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
-    p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`${path.basename(cmd)} exited ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`))));
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('close', (code) => { clearTimeout(timer); if (code === 0) resolve(out); else reject(new Error(`${path.basename(cmd)} exited ${code}: ${err.trim().split('\n').slice(-3).join(' | ')}`)); });
   });
 }
 
