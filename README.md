@@ -50,7 +50,7 @@ Runs on **Linux** (Ubuntu/Debian and others), **Windows 10/11 / Server**, and ma
 
 **Windows** — double-click `setup.cmd`, then `start.cmd` (or run `npm run setup` and `npm start` in a terminal).
 
-Open http://localhost:4100 (Tsunami) or http://localhost:4200 (Mail), click **Sign in**, then **Create account**. The same account works in every app, and the 9-dot apps menu jumps between them.
+Setup prints the addresses to open, for example http://192.168.1.50:4100 (Tsunami) or http://192.168.1.50:4200 (Mail). Use the same address on this computer and on your phone or other computers. Click **Sign in**, then **Create account**. The same account works in every app, and the 9-dot apps menu jumps between them.
 
 ### The admin account
 
@@ -67,14 +67,22 @@ node scripts/admin.js create-admin <username>    # another admin account with a 
 
 Admins get the **Admin panel** in Tsunami (account menu and guide, or `/admin`).
 
-**From other machines (LAN / Tailscale):** URLs must match what browsers use, so pass the host at setup:
+**From other devices on your network:** this works out of the box. Setup uses this computer's network IP (for example `192.168.1.50`), so phones and other computers can open the apps and sign in.
+
+If the IP changes (new router, or your router hands out a different address), `npm start` notices. It checks when it starts and every minute while it's running, then updates every app's address and restarts the apps. Just sign in again on each device. Giving the computer a fixed IP in your router avoids even that.
+
+To choose the address yourself instead:
 
 ```bash
-npm run setup -- --host fukuoka            # or a Tailscale IP like 100.x.y.z
+npm run setup -- --host fukuoka            # a hostname, or a Tailscale IP like 100.x.y.z (fixed; never auto-updated)
+npm run setup -- --host localhost          # only this computer can connect
+npm run setup -- --host auto               # back to following this computer's network IP
 npm run setup -- --tsunami-url https://tsunami.example.com --accounts-url https://accounts.example.com
 ```
 
-Re-running setup is safe: it keeps existing secrets and anything you added to the `.env` files by hand, and just updates URLs.
+Setup remembers the choice in `suite-settings.json`, so re-running it later keeps it. Re-running setup is safe: it keeps existing secrets and anything you added to the `.env` files by hand, and just updates URLs.
+
+Browsers only allow the microphone, camera, push notifications and installing the apps on `https://` addresses (or `localhost`). Over `http://192.168.x.x`, chat, mail, files, photos and videos all work, but Hikari voice and video calls and phone notifications need the HTTPS setup below.
 
 ### HTTPS with your own domain
 

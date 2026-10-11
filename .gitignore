@@ -16,3 +16,6 @@ backup.json
 */web/public/sw.js
 */web/public/manifest.webmanifest
 */web/public/brand/app/
+
+# Address mode chosen by setup (rewritten automatically)
+suite-settings.json

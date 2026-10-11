@@ -2,8 +2,9 @@
 // One-time setup: installs dependencies, writes .env files with fresh secrets,
 // registers Tsunami as an app on the accounts server, and builds the web app.
 //
-//   npm run setup
-//   npm run setup -- --host 100.64.0.12            (Tailscale / LAN IP or hostname)
+//   npm run setup                                  (uses this computer's network IP, e.g. http://192.168.1.50:4100,
+//                                                    and npm start follows it if the IP changes)
+//   npm run setup -- --host 100.64.0.12            (a fixed Tailscale / LAN IP or hostname; --host localhost = this computer only)
 //   npm run setup -- --domain example.com           (HTTPS on accounts./tsunami./mail./cloud./photos./calendar./contacts.example.com
 //                                                    via the generated Caddyfile, with free automatic certificates)
 //   npm run setup -- --domain home.lan --tls internal   (no public DNS: Caddy's own certificates; trust its root once per device)
@@ -15,15 +16,28 @@
 //   npm run setup -- --standard-ports        (mail on 25/587/465/143/993 instead of 2525/2587/1465/1143/1993)
 //   npm run setup -- --tls-key /path/privkey.pem --tls-cert /path/fullchain.pem   (real certificate for IMAP/SMTP)
 //
-// Works the same on Linux, macOS and Windows. Safe to re-run: existing secrets and hand-edited settings are kept.
+// Works the same on Linux, macOS and Windows. Safe to re-run: existing secrets and hand-edited settings are kept,
+// and so is the address mode you chose last time (suite-settings.json), unless you pass --host or --domain again.
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { detectLanIp } from './lan-ip.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
+// The address mode chosen last time is reused when this run doesn't name one (so `npm run setup` or the automatic
+// refresh in npm start never quietly switches a --domain or --host install to something else).
+const settingsFile = path.join(root, 'suite-settings.json');
+const saved = (() => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { return {}; } })();
+if (!args.includes('--host') && !args.includes('--domain')) {
+  if (saved.domain) {
+    args.push('--domain', saved.domain);
+    if (saved.tls && !args.includes('--tls')) args.push('--tls', saved.tls);
+    if (saved.acmeEmail && !args.includes('--acme-email')) args.push('--acme-email', saved.acmeEmail);
+  } else if (saved.host && saved.autoHost === false) args.push('--host', saved.host);
+}
 const opt = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
 const skipInstall = args.includes('--skip-install');
 const skipBuild = args.includes('--skip-build');
@@ -35,7 +49,10 @@ if (maj < 20 || (maj === 20 && min < 19)) {
   process.exit(1);
 }
 
-const host = opt('host') || 'localhost';
+// No --host: use this computer's network IP so phones and other computers can sign in (falls back to localhost
+// when there's no network). --host auto does the same explicitly.
+const autoHost = !opt('domain') && (!opt('host') || opt('host') === 'auto');
+const host = autoHost ? (detectLanIp() || saved.host || 'localhost') : (opt('host') || 'localhost');
 // --domain example.com puts every app on its own https:// subdomain behind Caddy (see writeCaddyfile below).
 const siteDomain = opt('domain')?.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 const defaultUrl = (sub, port) => (siteDomain ? `https://${sub}.${siteDomain}` : `http://${host}:${port}`);
@@ -199,12 +216,14 @@ if (!fs.existsSync(dkimFile)) {
   fs.writeFileSync(dkimFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 }
 const dkimPub = crypto.createPublicKey(fs.readFileSync(dkimFile)).export({ type: 'spki', format: 'der' }).toString('base64');
-const mailHost = opt('mail-hostname') || (mailEnv.MAIL_HOSTNAME !== 'localhost' && mailEnv.MAIL_HOSTNAME) || (siteDomain ? `mail.${siteDomain}` : host === 'localhost' ? 'localhost' : host);
+// A mail hostname that just followed the old address (localhost or the previous IP) follows the new one.
+const followedHost = !mailEnv.MAIL_HOSTNAME || mailEnv.MAIL_HOSTNAME === 'localhost' || mailEnv.MAIL_HOSTNAME === saved.host || /^[\d.]+$/.test(mailEnv.MAIL_HOSTNAME);
+const mailHost = opt('mail-hostname') || (!followedHost && mailEnv.MAIL_HOSTNAME) || (siteDomain ? `mail.${siteDomain}` : host);
 
 // TLS for IMAP / SMTP: use the certificate you pass, keep one already configured, or make a self-signed one.
 let tls = { TLS_KEY: mailEnv.TLS_KEY, TLS_CERT: mailEnv.TLS_CERT, TLS_SELF_SIGNED: mailEnv.TLS_SELF_SIGNED };
 if (opt('tls-key') && opt('tls-cert')) tls = { TLS_KEY: path.resolve(opt('tls-key')), TLS_CERT: path.resolve(opt('tls-cert')), TLS_SELF_SIGNED: 'false' };
-else if (!tls.TLS_KEY || (tls.TLS_SELF_SIGNED === 'true' && !fs.existsSync(path.resolve(root, 'mail', 'server', tls.TLS_KEY)))) {
+else if (!tls.TLS_KEY || (tls.TLS_SELF_SIGNED === 'true' && (!fs.existsSync(path.resolve(root, 'mail', 'server', tls.TLS_KEY)) || (mailEnv.MAIL_HOSTNAME && mailEnv.MAIL_HOSTNAME !== mailHost)))) {
   step(`Creating a self-signed TLS certificate for ${mailHost}`);
   const { default: selfsigned } = await import('selfsigned');
   const names = [...new Set([mailHost, 'localhost'])];
@@ -421,12 +440,18 @@ ${blocks.join('\n\n')}
   fs.rmSync(caddyFile); // back to plain http: the old proxy config would point at the wrong names
 }
 
+fs.writeFileSync(settingsFile, `${JSON.stringify({
+  _note: 'Written by npm run setup. npm start re-runs setup by itself when autoHost is true and this computer\'s network IP changes.',
+  autoHost, host, domain: siteDomain || null, tls: opt('tls') || null, acmeEmail: opt('acme-email') || null, updated_at: new Date().toISOString(),
+}, null, 2)}\n`);
+
 if (newAdmin) {
   console.log(`\n\x1b[1m\x1b[35mAdmin account created\x1b[0m  (also saved to ${path.relative(process.cwd(), credFile) || credFile}, readable only by you)
   username: \x1b[1m${newAdmin.username}\x1b[0m
   password: \x1b[1m${newAdmin.password}\x1b[0m
   Change the password after signing in, then delete ADMIN_CREDENTIALS.txt.`);
 }
+if (autoHost) console.log(`\nUsing this computer's network address \x1b[1m${host}\x1b[0m${host === 'localhost' ? ' (no network found — only this computer can connect; run setup again once it\'s online)' : ', so other devices on your network can sign in. If it changes, npm start updates everything by itself'}.`);
 console.log(`\n\x1b[32m✔ Setup complete.\x1b[0m  Run \x1b[1mnpm start\x1b[0m, then open ${tsunamiUrl}
   Accounts:  ${accountsUrl}/myaccount
   Mail:      ${mailUrl}
