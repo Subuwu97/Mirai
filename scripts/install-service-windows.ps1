@@ -81,7 +81,8 @@ $ports = @(
       (Get-EnvValue (Join-Path $Root 'tsunami\server\.env') 'PORT' 4100),
       (Get-EnvValue $mailEnv 'PORT' 4200),
       (Get-EnvValue $cloudEnv 'PORT' 4300), (Get-EnvValue $cloudEnv 'PHOTOS_PORT' 4400),
-      (Get-EnvValue $calEnv 'PORT' 4500), (Get-EnvValue $calEnv 'CONTACTS_PORT' 4600)) },
+      (Get-EnvValue $calEnv 'PORT' 4500), (Get-EnvValue $calEnv 'CONTACTS_PORT' 4600),
+      (Get-EnvValue (Join-Path $Root '..\hikari\server\.env') 'PORT' 4700)) },
   @{ Name = 'Mirai RTMP (OBS)'; Ports = @(1935) },
   @{ Name = 'Mirai Mail (SMTP, IMAP)'; Ports = @(
       (Get-EnvValue $mailEnv 'SMTP_PORT' 2525), (Get-EnvValue $mailEnv 'SUBMISSION_PORT' 2587), (Get-EnvValue $mailEnv 'SUBMISSIONS_PORT' 1465),

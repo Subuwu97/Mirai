@@ -6,7 +6,7 @@ import { pushState, enablePush, disablePush } from './pwa.js';
 
 const APPS = {
   tsunami: ['Tsunami', 'icon-video'], mail: ['Mail', 'icon-mail'], cloud: ['Minami Cloud', 'icon-cloud'], photos: ['Photos', 'icon-photos'],
-  calendar: ['Calendar', 'icon-calendar'], contacts: ['Contacts', 'icon-contacts'],
+  calendar: ['Calendar', 'icon-calendar'], contacts: ['Contacts', 'icon-contacts'], hikari: ['Hikari', 'icon-chat'],
 };
 const appLabel = (a) => APPS[a]?.[0] || a;
 const appIcon = (a) => `/brand/${APPS[a]?.[1] || 'app-icon'}.svg`;
@@ -161,7 +161,7 @@ export default function Bell({ base = '/api', app, className = '', size = 24 }) 
                 {items?.length === 0 && (
                   <div className="p-8 text-center text-sm text-fg2">
                     <div className="mx-auto mb-3 w-fit opacity-50">{svg(BELL, 48)}</div>
-                    Your notifications live here: new videos from your subscriptions, replies, new mail, files shared with you and event reminders.
+                    Your notifications live here: new videos from your subscriptions, replies, new mail, messages and mentions, files shared with you and event reminders.
                   </div>
                 )}
                 {items?.map((n) => (
