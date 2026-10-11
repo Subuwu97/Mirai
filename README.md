@@ -1,10 +1,13 @@
-# Tsunami + Mirai Mail + Mirai Account
+# Mirai suite: Account, Tsunami, Mail, Minami Cloud, Photos, Calendar, Contacts
 
-Three self-hosted apps that share one Google-style account:
+Self-hosted apps that share one Google-style account:
 
 - **Mirai Account** — single sign-on, with 2-Step Verification and password reset by email
-- **Tsunami** — a YouTube-style video platform
+- **Tsunami** — a YouTube-style video platform, with an admin panel, memberships, subtitles and 4K
 - **Mirai Mail** — a Gmail-style email server and webmail; every account's `you@mirai.net` is a real mailbox
+- **Minami Cloud** — a Google Drive–style file store with folders, sharing links, previews and WebDAV
+- **Mirai Photos** — phone backup, timeline, albums, people and places, stored in Minami Cloud
+- **Mirai Calendar** and **Mirai Contacts** — with CalDAV/CardDAV sync for iPhone, Android and Thunderbird
 
 Sign in once and you're signed into all of them (and any other app you register — Mirai, Tohoku, Aria…).
 
@@ -15,7 +18,14 @@ tsunami-suite/
 ├── tsunami/web/       Tsunami web app — React + Vite + Tailwind + hls.js
 ├── mail/server/       Mirai Mail — SMTP in/out, delivery queue, DKIM, webmail API
 ├── mail/web/          Mirai Mail web app — Gmail-style React UI
-└── scripts/setup.mjs  one-shot setup (deps, secrets, app registration, DKIM key, builds)
+├── cloud/server/      Minami Cloud + Mirai Photos API — files, sharing, WebDAV, photo indexing
+├── cloud/web/         Minami Cloud web app
+├── photos/web/        Mirai Photos web app (face grouping runs in the browser)
+├── calendar/server/   Mirai Calendar + Contacts API — CalDAV/CardDAV, invitations through Mail
+├── calendar/web/      Mirai Calendar web app
+├── contacts/web/      Mirai Contacts web app
+├── shared/            ffmpeg thumbnails and WebDAV XML helpers used by several servers
+└── scripts/setup.mjs  one-shot setup (deps, secrets, app registration, admin account, DKIM key, builds)
 ```
 
 ## Requirements
@@ -26,7 +36,7 @@ Runs on **Linux** (Ubuntu/Debian and others), **Windows 10/11 / Server**, and ma
   Ubuntu: `curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs`
   Windows: `winget install OpenJS.NodeJS.LTS`
 - **ffmpeg** (for video) — Ubuntu: `sudo apt install ffmpeg` · Windows: `winget install Gyan.FFmpeg` (open a new terminal afterwards)
-- Ports (defaults): 4000 accounts · 4100 Tsunami · 4200 Mail · 1935 RTMP · mail 2525 SMTP-in, 2587/1465 SMTP for apps, 1143/1993 IMAP
+- Ports (defaults): 4000 accounts · 4100 Tsunami · 4200 Mail · 4300 Cloud · 4400 Photos · 4500 Calendar (+ CalDAV/CardDAV) · 4600 Contacts · 1935 RTMP · mail 2525 SMTP-in, 2587/1465 SMTP for apps, 1143/1993 IMAP
   (`--standard-ports` uses 25, 587/465, 143/993 instead)
 
 ## Quick start
@@ -34,12 +44,27 @@ Runs on **Linux** (Ubuntu/Debian and others), **Windows 10/11 / Server**, and ma
 **Linux / macOS**
 ```bash
 ./setup.sh         # installs everything, writes .env files, creates keys/certificates, builds the web apps
-./start.sh         # runs accounts, Tsunami and Mail together (same as: npm start)
+./start.sh         # runs every app together (same as: npm start)
 ```
 
 **Windows** — double-click `setup.cmd`, then `start.cmd` (or run `npm run setup` and `npm start` in a terminal).
 
-Open http://localhost:4100 (Tsunami) or http://localhost:4200 (Mail), click **Sign in**, then **Create account**. The same account works in both, and the 9-dot apps menu jumps between them.
+Open http://localhost:4100 (Tsunami) or http://localhost:4200 (Mail), click **Sign in**, then **Create account**. The same account works in every app, and the 9-dot apps menu jumps between them.
+
+### The admin account
+
+The first time setup runs, it creates a server admin account named **admin** with a random password. It prints the username and password at the end and saves them to `ADMIN_CREDENTIALS.txt` in the suite folder. Only your user can read that file, and git ignores it. Sign in as `admin` (or `admin@mirai.net`), change the password under **Security**, then delete the file. Re-running setup never creates a second admin or changes the password.
+
+```bash
+cd accounts
+node scripts/admin.js list-admins
+node scripts/admin.js make-admin <username>      # give someone admin rights (they sign in to Tsunami again to pick it up)
+node scripts/admin.js remove-admin <username>
+node scripts/admin.js reset-password admin       # lost the password: prints a new one
+node scripts/admin.js create-admin <username>    # another admin account with a generated password
+```
+
+Admins get the **Admin panel** in Tsunami (account menu and guide, or `/admin`).
 
 **From other machines (LAN / Tailscale):** URLs must match what browsers use, so pass the host at setup:
 
@@ -50,10 +75,49 @@ npm run setup -- --tsunami-url https://tsunami.example.com --accounts-url https:
 
 Re-running setup is safe: it keeps existing secrets and anything you added to the `.env` files by hand, and just updates URLs.
 
+### HTTPS with your own domain
+
+Phones need HTTPS for passkeys, CalDAV/CardDAV and WebDAV over the internet, and browsers need it for notifications and installing the apps. Setup can do it all with [Caddy](https://caddyserver.com), which gets free certificates and renews them automatically:
+
+1. Point these DNS names at your server (A/AAAA records, or one wildcard `*.example.com`): `accounts`, `tsunami`, `mail`, `cloud`, `photos`, `calendar`, `contacts` `.example.com`. Open ports **80** and **443**.
+2. Install Caddy: Ubuntu/Debian `sudo apt install caddy` (or see caddyserver.com/docs/install) · Windows `winget install CaddyServer.Caddy`.
+3. Run setup with your domain, then the service installer (it configures and starts Caddy):
+   ```bash
+   npm run setup -- --domain example.com            # optional: --acme-email you@example.com
+   sudo ./scripts/install-service-linux.sh          # Windows: the install-service-windows.ps1 command below
+   ```
+
+Setup writes a `Caddyfile`, moves every app to `https://<app>.example.com`, and turns on secure cookies and proxy headers. The apps keep listening on their local ports (4000–4600), so those can stay closed in the firewall. Different names work too: pass `--accounts-url https://id.example.com`, `--tsunami-url https://video.example.com` and so on. Every `https://` URL gets a Caddy site.
+
+**No public domain (home network / Tailscale)?** `npm run setup -- --domain home.lan --tls internal` makes Caddy use its own certificate authority. Install Caddy's root certificate on each device once (`caddy trust` on the server; the file is under Caddy's data folder in `pki/authorities/local/root.crt`). With Tailscale you can instead use real certificates for your `*.ts.net` name with `tailscale serve`.
+
+Other proxies (nginx, Traefik, Cloudflare Tunnel) work as well: pass the `https://` URLs to setup and forward each one to the app's local port. The *Production notes* below list what the proxy must allow.
+
 ### Run at boot (as a service)
 
-- **Linux (systemd):** `sudo ./scripts/install-service-linux.sh` — starts at boot, restarts on crash, can use ports 25/143/465/587/993 without root. Logs: `journalctl -u mirai -f`. Remove with `--remove`.
-- **Windows:** in an **Administrator** PowerShell: `powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1` — a startup task running as SYSTEM that restarts on failure, plus Windows Firewall rules for the configured ports. Logs: `logs\server.log`. Remove with `-Remove`.
+- **Linux (systemd):** `sudo ./scripts/install-service-linux.sh` — starts at boot, restarts on crash, can use ports 25/143/465/587/993 without root, sets up Caddy when there's a `Caddyfile`, and adds a daily backup at 03:30 (`--no-backup` to skip). Logs: `journalctl -u mirai -f`. Remove with `--remove`.
+- **Windows:** in an **Administrator** PowerShell: `powershell -ExecutionPolicy Bypass -File .\scripts\install-service-windows.ps1` — a startup task running as SYSTEM that restarts on failure, Windows Firewall rules for the configured ports, Caddy when there's a `Caddyfile`, and a daily backup at 03:30 (`-NoBackup` to skip). Logs: `logs\server.log`, `logs\backup.log`. Remove with `-Remove`.
+
+## Backups
+
+```bash
+npm run backup                      # snapshot into ./backups while everything keeps running
+npm run backup -- --list            # what's there
+npm run backup -- --verify          # check the newest snapshot (sizes, checksums, database integrity)
+npm run restore -- latest           # stop the servers first; puts everything back
+npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
+```
+
+- **What's included:** every app's database (copied with SQLite's online backup, so it's consistent even while people are using the apps), Tsunami videos, Cloud and Photos files, mail, avatars, the account signing key, DKIM key, and each app's `.env` (secrets). Temporary files are skipped.
+- **Space:** each snapshot is a normal folder you can browse. Files that haven't changed since the last snapshot are hard links, so a daily snapshot of a big video library only uses the space of what's new.
+- **Kept:** the 3 newest, plus one per day for 7 days, one per week for 4 weeks and one per month for 6 months.
+- **Schedule:** the service installers run it every night at 03:30. Results are in `backups/last-backup.json` and the backup log.
+- **Restore:** `npm run restore` checks the snapshot first and changes nothing if it's damaged. It moves the current data aside to `data.before-restore-<time>` instead of deleting it, so you can go back. Moving to a new machine: copy the snapshot over, install the suite, then `npm run restore -- <snapshot> --env` and `npm run setup` with your URLs.
+- **Keep a copy somewhere else.** A backup on the same disk doesn't survive that disk dying. Either back up to another disk or a mounted NAS share, or have [rclone](https://rclone.org) upload each snapshot to S3, Backblaze B2, Google Drive, an SFTP server and others. Create `backup.json` in the suite folder:
+  ```json
+  { "dest": "/mnt/backup-disk/mirai", "rclone": "b2:my-bucket/mirai", "keep": { "daily": 14 } }
+  ```
+  rclone keeps `current/` matching the newest snapshot and moves replaced files into `archive/<snapshot>/`. Run `rclone config` once to add the remote. Backups contain secrets, so use a private bucket (rclone's `crypt` remote encrypts them).
 
 **Development (hot reload):** set `PUBLIC_URL=http://localhost:5173` in `tsunami/server/.env` (and `http://localhost:5174` in `mail/server/.env`), then `npm run dev`. Setup already registered those redirect URIs.
 
@@ -61,15 +125,70 @@ Re-running setup is safe: it keeps existing secrets and anything you added to th
 
 | Area | Features |
 |---|---|
-| Watching | HLS adaptive streaming (240p–1080p, up to 4K via `MAX_RENDITION`), custom player with quality/speed menus, theater mode, keyboard shortcuts (k j l f m t, 0–9), resume where you left off, autoplay next, timestamp links in descriptions/comments |
+| Watching | HLS adaptive streaming from 240p up to **2160p 4K** (renditions never upscale; lower the cap with `MAX_RENDITION`), custom player with quality/speed menus and an HD/4K badge, theater mode, keyboard shortcuts (k j l f m t c, 0–9), resume where you left off, autoplay next, timestamp links in descriptions/comments |
+| Subtitles | Upload SRT, WebVTT or ASS per language in Studio or the upload dialog; text subtitle tracks inside MKV/MP4 uploads are added automatically. CC button, a Subtitles/CC menu, the `c` key, and the viewer's choice is remembered |
+| Music | Music files (MP3, FLAC, M4A, WAV, OGG…) upload like videos and play over the album art, or over a waveform if the file has none. The **Music** section in the description lists song, artist, album and year. It's filled from the file's tags, and creators can add or edit songs in Studio. There's no audio fingerprinting, so music inside ordinary videos is only listed if the creator adds it |
+| Live counts | Likes, dislikes, views, comment count and subscribers update live on the watch page for everyone watching |
+| Memberships | YouTube-style **Join** button: up to 6 levels per channel with perks, badge colours and a displayed price; member badges ("Wave Rider · 5 months") in comments and live chat; **members-only videos** (by level), a Membership tab on the channel, members-only live chat; Studio → Memberships lists levels and members. **No payments are taken** — joining is free unless you put a payment provider in front of `POST /api/channels/:id/join` |
+| Brand channels | Admins create extra channels owned by a user; the owner switches to them from the account menu (**Switch channel**) and uploads, streams and customizes as that channel |
 | Home & discovery | Trending feed, category chips, Shorts shelf, Live now row, Continue watching, search (videos + channels), related videos |
 | Shorts | Vertical swipe feed with snap scrolling, arrow-key nav, like/dislike/comments drawer; vertical uploads ≤ 3 min become Shorts automatically |
 | Social | Likes/dislikes, threaded comments (reply, edit, delete, like, creator pin & heart, sort top/new), subscriptions with feed |
 | Library | History (per day, remove/clear), Watch later, Liked videos, playlists (public/unlisted/private, play all, shuffle) |
 | Channels | `/@handle` pages with banner, Home/Videos/Shorts/Live/Playlists tabs, About dialog |
-| Studio | Dashboard stats, drag-and-drop upload with live progress, edit details/thumbnail/visibility, channel customization, Go live |
+| Studio | Dashboard stats, drag-and-drop upload with live progress, edit details/thumbnail/visibility (incl. members only), music and subtitles, Memberships, channel customization, Go live; import from Minami Cloud |
+| Admin panel | `/admin` for server admins: **Overview** (users, channels, uploads today, views, open reports, live now, processing queue, storage); **Channels** (search, filter, create brand channels for any user, verify, suspend with a reason, reinstate, transfer, delete); **Videos** (filter by status/visibility/reports, take down with a reason, restore, retry failed processing, delete); **Reports** queue from viewers' *Report* button (dismiss, resolve, take down); **Live** (watch or end any stream); **Users**. Suspended channels disappear from listings, can't upload or stream, and their videos stop playing; taken-down videos stop playing even from saved links |
 | Live | RTMP ingest from OBS → HLS, live chat (SSE), viewer counts, rolling thumbnails, recordings auto-published as "past live streams" |
 | Look | YouTube-style layout (collapsible guide, overlay drawer on watch), light/dark/device theme, mobile layout |
+
+## What's in Minami Cloud
+
+| Area | Features |
+|---|---|
+| Files | My Drive with folders, drag-and-drop upload (folders too), rename, move, copy, star, trash (emptied after `TRASH_DAYS`, default 30), search, list/grid views, storage quota (`QUOTA_GB`, default 15) |
+| Previews | Images, video (ffmpeg thumbnails), audio, PDF and text in the browser; download single files or folders as zip |
+| Sharing | Share with other users (viewer/editor) or with a link (anyone with the link, optional password and expiry); "Shared with me" |
+| WebDAV | `http://<host>:4300/dav/` — mount it in Windows Explorer, macOS Finder (*Connect to Server*), Linux file managers, and phone apps (Files, Solid Explorer, FolderSync). Username: your address · Password: an **app password** |
+| Suite | Mail: **Save to Cloud** on attachments and **Insert from Cloud** in Compose. Tsunami: **Pick from Minami Cloud** when uploading |
+
+## What's in Mirai Photos
+
+Photos lives in the `Photos` folder of Minami Cloud and counts toward the same storage.
+
+- **Backup:** upload from the web app (works on phones, can be added to the home screen), or point a WebDAV backup app (PhotoSync, FolderSync…) at `http://<host>:4300/dav/Photos/`. Duplicates are skipped.
+- **Timeline** grouped by day and month, using the date from EXIF. Video thumbnails come from the same ffmpeg code as Tsunami.
+- **Albums**, plus **shared albums** that others can view or add to with a link.
+- **Places:** GPS coordinates from EXIF are matched to the nearest city offline (no map service is called). `GEOCODE=false` turns it off.
+- **People:** faces are found and compared **in your browser** (`@vladmandic/human`) as photos are viewed, and the server groups matching faces. Nothing is sent to an outside service. Grouping is approximate: the same person can end up in two groups, so merge or rename groups as needed.
+
+## What's in Mirai Calendar and Contacts
+
+- **Calendar:** day, week, 4-day, month and schedule views, drag to create events, multiple calendars with colours, repeating events (correct across time zones and daylight-saving changes), all-day events, notifications, a birthdays calendar from Contacts, guests, and .ics import/export.
+- **Invitations:** adding guests emails them a standard invitation (iMIP) through Mirai Mail. In Mail, invitations show **Yes / Maybe / No** and **Add to calendar**, and the reply updates the organizer's calendar. Gmail, Outlook and Apple Calendar invites work the same way.
+- **Contacts:** a Google Contacts–style address book with labels, photos, birthdays and vCard import/export. Mail can **Add to Contacts** from a message, and Compose autocompletes from it.
+- **Sync with phones and desktop apps (CalDAV / CardDAV):** server `http://<host>:4500`, username = your full address, password = an **app password**.
+  - **iPhone/iPad:** Settings → Calendar → Accounts → Add Account → Other → *Add CalDAV Account* (and *Add CardDAV Account* under Contacts).
+  - **Android:** DAVx⁵ → *Login with URL and user name*.
+  - **Thunderbird:** New Calendar → *On the Network*, and Address Book → *Add CardDAV Address Book*. Both find everything from the server address.
+  - macOS Calendar / Contacts: Internet Accounts → *Add Other Account*.
+  Over plain http, sign-in from outside your own network/Tailscale is refused (`ALLOW_INSECURE_AUTH`). Use HTTPS for phones on the internet.
+
+## Notifications and installable apps
+
+**The bell** sits in the top bar of every app and lists notifications from all of them:
+
+| From | When |
+|---|---|
+| Tsunami | A channel you subscribe to uploads or goes live; comments on your videos; replies to your comments; ❤ from a creator; someone joins your membership; an admin takes down a video or suspends/reinstates your channel |
+| Mail | A new message lands in your Inbox (not spam or filtered away). Messages in one conversation replace each other |
+| Minami Cloud | Someone shares a file or folder with you |
+| Calendar | Event reminders (each event's *Notification* times) |
+
+Invitations and replies to them arrive as email, so they show up as Mail notifications rather than twice. Mirai Account keeps the list for 90 days.
+
+**Pop-up notifications on your devices:** open the bell → ⚙ → turn on *This device*. They then show up even when the app is closed (Web Push, with keys that setup generates; nothing goes through a third-party notification service except the browser's own push relay). Turning it on in one app covers all of them on that device, and the per-app switches choose which apps may pop up. Browsers allow this only over **HTTPS** (or on `localhost`), and on iPhone/iPad only for apps added to the Home Screen (iOS 16.4+).
+
+**Install the apps:** every app can be installed from the browser: *Install app* in Chrome/Edge, *Add to Home Screen* on phones. Installed apps get their own icon and window, start even without a connection (your mail, files and videos still need one), and show the unread count on the app icon where the system supports it. On Android, the installed **Photos**, **Minami Cloud** and **Tsunami** appear in the share sheet: share photos to back them up, any file to save it to My Drive, or a video to upload it.
 
 ## What's in Mirai Account
 
@@ -78,7 +197,8 @@ Re-running setup is safe: it keeps existing secrets and anything you added to th
 - **2-Step Verification** with passkeys, an authenticator app, **SMS codes**, and backup codes; password reset by recovery email or SMS
 - **App passwords** for mail apps (IMAP/SMTP)
 - My Account: personal info + photo, recovery email, password change, signed-in devices with remote sign-out, **Connected apps** with *Remove access*
-- Apps launcher grid (the 9-dot menu) in both the account pages and Tsunami
+- Apps launcher grid (the 9-dot menu) in the account pages and every app
+- **Server admins** (`is_admin`, managed with `scripts/admin.js`) — first-party apps receive a `mirai_admin` claim
 - Standard OpenID Connect: `/authorize` (code + PKCE), `/token` (refresh rotation), `/userinfo`, `/jwks.json` (RS256), `/logout`, `/.well-known/openid-configuration`
 - Removing Tsunami under Connected apps signs you out of Tsunami everywhere within ~15 minutes; name/photo changes sync automatically
 
@@ -165,10 +285,12 @@ Discovery document: `http://<accounts-host>:4000/.well-known/openid-configuratio
 
 ## Configuration
 
-Everything lives in `accounts/.env`, `tsunami/server/.env` and `mail/server/.env` (see the `.env.example` files). Common knobs:
+Everything lives in `accounts/.env`, `tsunami/server/.env`, `mail/server/.env`, `cloud/server/.env` (Cloud + Photos) and `calendar/server/.env` (Calendar + Contacts). Setup writes them all. The apps sign requests to each other with a shared `SUITE_SECRET`. Common knobs:
 
 - `VIDEO_ENCODER=h264_nvenc` — GPU transcoding on NVIDIA
-- `TRANSCODE_CONCURRENCY`, `MAX_RENDITION`, `MAX_UPLOAD_MB`, `SHORTS_MAX_SECONDS`
+- `TRANSCODE_CONCURRENCY`, `MAX_RENDITION` (default 2160; 4K transcoding is slow on a CPU, so use `1080` on small machines), `MAX_UPLOAD_MB`, `SHORTS_MAX_SECONDS`
+- Cloud: `QUOTA_GB`, `MAX_UPLOAD_MB`, `TRASH_DAYS`, `CLOUD_NAME`, `PHOTOS_ENABLED=false`, `GEOCODE=false`
+- Calendar: `DEFAULT_TIMEZONE` (otherwise the server's time zone)
 - `ALLOW_SIGNUP=false` — invite-only (create accounts yourself, then turn it off)
 - `BRAND_NAME`, `EMAIL_DOMAIN` — rename the account system
 - `SPAM_THRESHOLD` (default 5), `DNSBL` — spam sensitivity and blocklists (Spamhaus refuses lookups through big public DNS resolvers like 8.8.8.8; use your ISP's or a local resolver, or set `DNSBL=` to skip)
@@ -182,8 +304,8 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 
 - **Colours:** Sky Blue `#5CC8FF` → Lavender `#B49CFF` → Sakura Pink `#FF7EB6` (gradient for buttons and Compose), Deep Indigo `#1A1F3D` (dark mode, email header), Moonlight `#E6EFFF`.
 - **Type:** Montserrat for headings and the spaced-out wordmark, Zen Maru Gothic for body text (loaded from Google Fonts; the system font is used if they can't load).
-- **Assets** in `brand/`: `svg/emblem.svg` (torii crescent with sakura), `svg/wordmark*.svg`, app icons for Mail / Video / ID / Cloud, PNG app icons (512/192/180), and the night-sky artwork used on the sign-in pages. Copies live in `accounts/public/brand`, `mail/web/public/brand` and `tsunami/web/public/brand`; replace files there to restyle.
-- `BRAND_NAME` changes the name shown everywhere (the wordmark is set in Montserrat, so any name works). Tsunami keeps its own name and uses the Mirai video icon.
+- **Assets** in `brand/`: `svg/emblem.svg` (torii crescent with sakura), `svg/wordmark*.svg`, app icons for Mail / Video / ID / Cloud / Photos / Calendar / Contacts, PNG app icons (512/192/180), and the night-sky artwork used on the sign-in pages. Setup copies them into each app's `public/brand` folder; edit `brand/` and re-run setup to restyle. The installable-app icons in `brand/png/` are rendered from `brand/svg/icon-*.svg` with `node scripts/make-app-icons.mjs`.
+- `BRAND_NAME` changes the name shown everywhere (the wordmark is set in Montserrat, so any name works). Tsunami keeps its own name and uses the Mirai video icon, and Minami Cloud keeps its name (`CLOUD_NAME`).
 
 **Upgrading from Hy:Rain or Minami:** re-run `npm run setup`. It renames the brand to Mirai, and re-running the service installer replaces the old `hyrain`/`minami` service or `HyRain Servers`/`Minami Servers` task, but keeps your existing email domain, DKIM selector and data, so addresses and DNS records keep working. Use `--email-domain` to move to a new domain on purpose.
 
@@ -192,12 +314,13 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 - **Linux ports below 1024** (25, 143, 465, 587, 993): the systemd installer grants this; when running by hand use `sudo setcap 'cap_net_bind_service=+ep' "$(readlink -f "$(which node)")"`, or keep the default high ports and forward them.
 - **Windows:** allow the ports in Windows Defender Firewall (the service installer does this) and, for internet mail, forward them on your router. Windows doesn't restrict low ports.
 
-- Put both servers behind HTTPS (Caddy/nginx), set `COOKIE_SECURE=true` and `TRUST_PROXY=true`. Separate subdomains (e.g. `tsunami.` and `accounts.`) work out of the box.
-- Allow large request bodies on the proxy for uploads, and disable buffering for `/api/live/*/events` (SSE).
-- Media URLs aren't access-controlled: private/unlisted videos are hidden from listings, but anyone with a direct segment URL could fetch it.
+- Use HTTPS (see *HTTPS with your own domain*). With `https://` URLs, setup sets `COOKIE_SECURE=true` and `TRUST_PROXY=true` for you.
+- If you use your own proxy instead of the generated Caddyfile: allow large request bodies on the proxy for uploads (Tsunami and Cloud), allow WebDAV methods (PROPFIND, MKCOL, MOVE, COPY, LOCK, REPORT…) through to Cloud and Calendar, and disable buffering for Tsunami's `/api/live/*/events` and `/api/videos/*/live-stats` (SSE).
+- Tsunami media URLs aren't tied to a sign-in: private, unlisted and members-only videos are hidden from listings and their pages, but someone given a direct segment URL could fetch it. Taken-down videos and suspended channels are blocked at the media URL too.
 
 ## Not built yet
 
-- Mail: POP3, scheduled send, Exchange ActiveSync/CardDAV contacts sync, server-side Sieve scripts.
+- Mail: POP3, scheduled send, Exchange ActiveSync, server-side Sieve scripts.
 - Accounts: phone-call codes and "tap Yes on your phone" prompts.
-- Tsunami: notifications, captions, moderation/reporting tools, analytics graphs. Recommendations are deliberately simple.
+- Tsunami: notifications, analytics graphs, auto-generated captions, payments for memberships, recognizing music inside ordinary videos. Recommendations are deliberately simple.
+- Cloud/Photos: desktop sync client (use WebDAV), office-document editing, server-side face recognition.

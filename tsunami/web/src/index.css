@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@source "../../../shared/web";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* YouTube-like layout, Mirai colours: Sky Blue → Lavender → Sakura accents, Deep Indigo dark mode. */
+@theme {
+  --font-sans: "Roboto", "Arial", system-ui, sans-serif;
+  --font-head: Montserrat, "Segoe UI", Arial, sans-serif;
+  --color-bg: var(--bg);
+  --color-fg: var(--fg);
+  --color-fg2: var(--fg2);
+  --color-chip: var(--chip);
+  --color-chip-hover: var(--chip-hover);
+  --color-line: var(--line);
+  --color-menu: var(--menu);
+  --color-hover: var(--hover);
+  --color-accent: #5468ff;
+  --color-accent-2: #FF7EB6;
+  --color-live: #e62117;
+}
+
+:root {
+  --bg: #ffffff; --fg: #0f0f0f; --fg2: #606060; --chip: rgba(0,0,0,.05); --chip-hover: rgba(0,0,0,.1);
+  --line: rgba(0,0,0,.1); --menu: #ffffff; --hover: rgba(0,0,0,.05);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0f1124; --fg: #eef2ff; --fg2: #a9afcf; --chip: rgba(255,255,255,.1); --chip-hover: rgba(255,255,255,.2);
+  --line: rgba(255,255,255,.2); --menu: #232847; --hover: rgba(255,255,255,.1);
+  color-scheme: dark;
+}
+
+html, body { background: var(--bg); color: var(--fg); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* Subtitles, like YouTube's default caption style. */
+video::cue { background: rgba(8,8,8,.75); color: #fff; font-family: "Roboto", Arial, sans-serif; font-size: clamp(14px, 2.6vw, 28px); line-height: 1.35; }
+::selection { background: rgba(180,156,255,.35); }
+.wm { font-family: var(--font-head); font-weight: 400; text-transform: uppercase; letter-spacing: .3em; }
+
+.scroll-thin { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.scroll-thin:hover { scrollbar-color: var(--chip-hover) transparent; }
+.no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+
+.line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.line-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* player range sliders */
+.tsu-range { -webkit-appearance: none; appearance: none; background: transparent; height: 16px; cursor: pointer; }
+.tsu-range::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(to right, #fff var(--p, 0%), rgba(255,255,255,.3) var(--p, 0%)); border-radius: 2px; }
+.tsu-range::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; margin-top: -4.5px; }
+.tsu-range::-moz-range-track { height: 3px; background: rgba(255,255,255,.3); border-radius: 2px; }
+.tsu-range::-moz-range-progress { height: 3px; background: #fff; }
+.tsu-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; }
+
+.live-dot { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.shimmer { background: linear-gradient(90deg, var(--chip) 25%, var(--chip-hover) 50%, var(--chip) 75%); background-size: 200% 100%; animation: sh 1.4s infinite; }
+@keyframes sh { to { background-position: -200% 0; } }
+
+.snap-y-mandatory { scroll-snap-type: y mandatory; }
+.snap-start-always { scroll-snap-align: start; scroll-snap-stop: always; }

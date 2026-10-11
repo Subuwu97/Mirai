@@ -1,0 +1,162 @@
+// Live streaming: RTMP ingest (OBS etc.) -> HLS for viewers, live chat over Server-Sent Events,
+// and automatic conversion of finished streams into regular videos ("past live streams").
+import NodeMediaServer from 'node-media-server';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config, MEDIA_DIR } from './config.js';
+import { db, now, newId } from './db.js';
+import { enqueue, videoDir } from './media.js';
+import { announceLive } from './notify.js';
+
+const running = new Map();   // streamKey -> { streamId, proc, sessionId }
+let nms = null;
+const watchers = new Map();  // streamId -> Set<res>
+
+export const liveDir = (id) => path.join(MEDIA_DIR, 'live', id);
+const recordingFile = (id) => path.join(MEDIA_DIR, 'recordings', `${id}.mkv`);
+
+// ---------------------------------------------------------------- SSE: chat + viewer counts
+export function viewerCount(streamId) {
+  return watchers.get(streamId)?.size || 0;
+}
+
+function send(res, event, data) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export function broadcast(streamId, event, data) {
+  for (const res of watchers.get(streamId) || []) send(res, event, data);
+}
+
+export function addWatcher(streamId, req, res) {
+  res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  if (!watchers.has(streamId)) watchers.set(streamId, new Set());
+  const set = watchers.get(streamId);
+  set.add(res);
+  const n = set.size;
+  db.prepare('UPDATE live_streams SET peak_viewers = MAX(peak_viewers, ?) WHERE id = ?').run(n, streamId);
+  broadcast(streamId, 'viewers', { count: n });
+  const ping = setInterval(() => res.write(': ping\n\n'), 20000);
+  req.on('close', () => {
+    clearInterval(ping);
+    set.delete(res);
+    broadcast(streamId, 'viewers', { count: set.size });
+  });
+}
+
+// ---------------------------------------------------------------- RTMP ingest
+function startPackager(key, channel, sessionId) {
+  const t = now();
+  const streamId = newId();
+  db.prepare('INSERT INTO live_streams (id, channel_id, title, description, category, status, started_at) VALUES (?,?,?,?,?,?,?)')
+    .run(streamId, channel.id, channel.live_title || `${channel.name} live`, channel.live_description, channel.live_category, 'live', t);
+
+  const dir = liveDir(streamId);
+  fs.mkdirSync(dir, { recursive: true });
+  const input = `rtmp://127.0.0.1:${config.rtmpPort}/live/${key}`;
+  const codec = config.liveTranscode
+    ? ['-c:v', config.videoEncoder, ...(config.videoEncoder === 'libx264' ? ['-preset', 'veryfast', '-tune', 'zerolatency'] : []),
+      '-b:v', '4500k', '-maxrate', '4500k', '-bufsize', '9000k', '-g', '60', '-c:a', 'aac', '-b:a', '160k']
+    : ['-c', 'copy'];
+  const args = ['-hide_banner', '-loglevel', 'error', '-i', input,
+    '-map', '0:v:0', '-map', '0:a:0?', ...codec,
+    '-f', 'hls', '-hls_time', '2', '-hls_list_size', '10',
+    '-hls_flags', 'delete_segments+independent_segments+program_date_time',
+    '-hls_segment_filename', path.join(dir, 'seg_%05d.ts'), path.join(dir, 'index.m3u8')];
+  // Rolling thumbnail for "live now" cards (one frame every 20s).
+  args.push('-map', '0:v:0', '-vf', 'fps=1/20,scale=640:-2', '-q:v', '5', '-update', '1', '-f', 'image2', path.join(dir, 'thumb.jpg'));
+  if (config.liveRecord) args.push('-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'matroska', recordingFile(streamId));
+
+  // stdin is kept open so we can ask ffmpeg to stop cleanly with "q" (signals don't work the same on Windows).
+  const proc = spawn(config.ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  proc.stdin.on('error', () => {});
+  proc.stderr.on('data', (d) => process.stderr.write(`[live ${streamId}] ${d}`));
+  proc.on('close', () => finishStream(streamId));
+  running.set(key, { streamId, proc, sessionId });
+  console.log(`[live] ${channel.handle} went live -> stream ${streamId}`);
+  announceLive(channel.id, streamId, channel.live_title || `${channel.name} live`);
+}
+
+function finishStream(streamId) {
+  const s = db.prepare('SELECT * FROM live_streams WHERE id = ?').get(streamId);
+  if (!s || s.status === 'ended') return;
+  const t = now();
+  db.prepare(`UPDATE live_streams SET status = 'ended', ended_at = ? WHERE id = ?`).run(t, streamId);
+  for (const [k, v] of running) if (v.streamId === streamId) running.delete(k);
+  console.log(`[live] stream ${streamId} ended`);
+
+  // Turn the recording into a normal video so it shows up under "Live" on the channel.
+  const rec = recordingFile(streamId);
+  let vodId = null;
+  if (fs.existsSync(rec) && fs.statSync(rec).size > 200_000) {
+    vodId = newId();
+    fs.mkdirSync(videoDir(vodId), { recursive: true });
+    fs.renameSync(rec, path.join(videoDir(vodId), 'source.mkv'));
+    db.prepare(`INSERT INTO videos (id, channel_id, title, description, category, visibility, is_short, status, source, live_stream_id, created_at, published_at)
+      VALUES (?,?,?,?,?, 'public', 0, 'processing', 'source.mkv', ?, ?, ?)`)
+      .run(vodId, s.channel_id, s.title, s.description, s.category, streamId, t, s.started_at);
+    db.prepare('UPDATE live_streams SET vod_video_id = ? WHERE id = ?').run(vodId, streamId);
+    enqueue(vodId);
+  } else fs.rm(rec, { force: true }, () => {});
+
+  broadcast(streamId, 'status', { status: 'ended', vod_video_id: vodId });
+  setTimeout(() => fs.rm(liveDir(streamId), { recursive: true, force: true }, () => {}), 2 * 60e3);
+}
+
+function stopFfmpeg(proc) {
+  try { proc.stdin.write('q'); proc.stdin.end(); } catch { /* already gone */ }
+  // Fallback if ffmpeg doesn't exit by itself (e.g. it is waiting on the network).
+  setTimeout(() => { if (proc.exitCode === null) proc.kill(); }, 8000).unref();
+}
+
+/** Admin: end a live stream now (drops the encoder's connection; the recording still becomes a video). */
+export function endStream(streamId) {
+  for (const [, r] of running) {
+    if (r.streamId !== streamId) continue;
+    try { nms?.getSession(r.sessionId)?.reject(); } catch { /* already gone */ }
+    stopFfmpeg(r.proc);
+    return true;
+  }
+  finishStream(streamId); // not running here (e.g. stale after a crash)
+  return false;
+}
+
+export function startLiveServer() {
+  // Anything still marked live after a restart is over.
+  for (const s of db.prepare(`SELECT id FROM live_streams WHERE status = 'live'`).all()) finishStream(s.id);
+  if (!config.liveEnabled) return;
+
+  nms = new NodeMediaServer({
+    logType: 1,
+    rtmp: { port: config.rtmpPort, chunk_size: 60000, gop_cache: true, ping: 30, ping_timeout: 60 },
+  });
+
+  nms.on('prePublish', (id, streamPath) => {
+    const [, app, key] = streamPath.split('/');
+    const channel = app === 'live' && db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
+    if (!channel || channel.status === 'suspended' || running.has(key)) {
+      console.log(`[live] rejected publish to ${app}/${key ? key.slice(0, 8) + '…' : ''}`);
+      nms.getSession(id)?.reject();
+    }
+  });
+  nms.on('postPublish', (id, streamPath) => {
+    const key = streamPath.split('/')[2];
+    const channel = db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
+    if (channel) setTimeout(() => startPackager(key, channel, id), 500);
+  });
+  nms.on('donePublish', (id, streamPath) => {
+    const key = streamPath.split('/')[2];
+    const r = running.get(key);
+    if (r) stopFfmpeg(r.proc); // ffmpeg finalizes the recording, then finishStream runs on exit
+  });
+  // Only the local packager may pull the raw RTMP feed (it carries the stream key).
+  nms.on('prePlay', (id) => {
+    const s = nms.getSession(id);
+    if (s && !s.isLocal) s.reject();
+  });
+
+  nms.run();
+  console.log(`[live] RTMP ingest listening on :${config.rtmpPort} — OBS server: ${config.rtmpPublicUrl}`);
+}

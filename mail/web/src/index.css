@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@source "../../../shared/web";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Gmail layout, Mirai palette (Sky Blue #5CC8FF, Lavender #B49CFF, Sakura #FF7EB6, Deep Indigo #1A1F3D, Moonlight #E6EFFF) */
+@theme {
+  --font-sans: "Zen Maru Gothic", "Segoe UI", Roboto, Arial, sans-serif;
+  --font-head: Montserrat, "Segoe UI", Arial, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-fg2: var(--fg2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-hover: var(--hover);
+  --color-read: var(--row-read);
+  --color-selected: var(--row-selected);
+  --color-nav: var(--nav-active);
+  --color-compose: var(--compose);
+  --color-compose-fg: var(--compose-fg);
+  --color-search: var(--search);
+  --color-chip: var(--chip);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-menu: var(--menu);
+  --color-star: #f4b400;
+  --color-danger: #d93025;
+}
+
+:root {
+  --bg: #f3f5fd; --surface: #ffffff; --fg: #1A1F3D; --fg2: #464c70; --muted: #5d6385; --line: #e0e4f2;
+  --hover: rgba(26, 31, 61, .06); --row-read: #f1f4fc; --row-selected: #d9dcff; --nav-active: #e3e0ff;
+  --compose: #d6ecff; --compose-fg: #1A1F3D; --search: #e7ebf8; --chip: #e7ebf8; --accent: #4b55c9; --accent-fg: #fff; --menu: #fff;
+  --grad: linear-gradient(100deg, #5CC8FF, #B49CFF 55%, #FF7EB6);
+  color-scheme: light;
+}
+.dark {
+  --bg: #12162e; --surface: #1A1F3D; --fg: #E6EFFF; --fg2: #c3cae6; --muted: #9aa3c9; --line: #2e3563;
+  --hover: rgba(230, 239, 255, .07); --row-read: #151a36; --row-selected: #2f3a74; --nav-active: #3a3473;
+  --compose: #2b3b73; --compose-fg: #1A1F3D; --search: #232948; --chip: #2a3058; --accent: #8fd6ff; --accent-fg: #1A1F3D; --menu: #232948;
+  color-scheme: dark;
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; font-size: 14px; }
+::selection { background: rgba(180, 156, 255, .35); }
+.font-head { font-family: var(--font-head); }
+.brand-grad { background-image: var(--grad); color: #1A1F3D; }
+.wm { font-family: var(--font-head); font-weight: 400; text-transform: uppercase; letter-spacing: .3em; }
+.wm-kanji { display: inline-block; font: 500 .5em/1.05 "Zen Maru Gothic", sans-serif; background: var(--grad); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+
+.scroll-thin { scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.35) transparent; }
+.no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Compose editor content */
+.editor { outline: none; min-height: 120px; line-height: 1.5; word-break: break-word; }
+.editor:empty::before { content: attr(data-placeholder); color: var(--muted); }
+.editor blockquote, .mail-text blockquote { margin: 0 0 0 .8ex; border-left: 1px solid #ccc; padding-left: 1ex; color: var(--fg2); }
+.editor a { color: var(--accent); text-decoration: underline; }
+.editor ul { list-style: disc; padding-left: 28px; } .editor ol { list-style: decimal; padding-left: 28px; }
+
+.mail-text { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+.mail-text a { color: var(--accent); }
+
+.row-actions { display: none; } .group:hover .row-actions { display: flex; } .group:hover .row-date { display: none; }
+
+@media print {
+  header, aside, .no-print { display: none !important; }
+  main { overflow: visible !important; }
+}
