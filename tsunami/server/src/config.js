@@ -33,6 +33,13 @@ export const config = {
   transcodeConcurrency: Number(process.env.TRANSCODE_CONCURRENCY || 1),
   maxRendition: Number(process.env.MAX_RENDITION || 2160), // up to 4K; lower it on slow CPUs
   shortsMaxSeconds: Number(process.env.SHORTS_MAX_SECONDS || 180),
+  // Music recognition ("Music in this video"): AcoustID (free key at acoustid.org/new-application) and/or AudD (audd.io).
+  acoustidKey: process.env.ACOUSTID_KEY || '',
+  auddToken: process.env.AUDD_API_TOKEN || '',
+  acoustidUrl: process.env.ACOUSTID_URL || 'https://api.acoustid.org/v2/lookup', // or your own AcoustID server
+  auddUrl: process.env.AUDD_URL || 'https://api.audd.io/',
+  auddMaxSamples: Number(process.env.AUDD_MAX_SAMPLES || 8), // clips checked per video (each AudD lookup is billed)
+  musicRecognition: process.env.MUSIC_RECOGNITION !== 'off',
   rtmpPort,
   rtmpPublicUrl: process.env.RTMP_PUBLIC_URL || `rtmp://${new URL(publicUrl).hostname}:${rtmpPort}/live`,
   liveEnabled: process.env.LIVE_ENABLED !== 'false',

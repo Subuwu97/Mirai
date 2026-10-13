@@ -7,6 +7,7 @@ import { config, MEDIA_DIR, CATEGORIES } from './config.js';
 import { db, now, newId, newStreamKey } from './db.js';
 import { requireUser, requireActiveChannel } from './auth.js';
 import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath } from './media.js';
+import { queueRecognition, recognitionEnabled } from './music.js';
 import { videoChanged, channelChanged, watchStats } from './stats.js';
 import { announceVideo, commentPosted, commentHearted } from './notify.js';
 import { addWatcher, broadcast, viewerCount, liveDir } from './live.js';
@@ -86,7 +87,7 @@ function score(v) {
 // ---------------------------------------------------------------- session / config
 
 api.get('/config', (req, res) => {
-  res.json({ accountsUrl: config.accountsUrl, categories: CATEGORIES, liveEnabled: config.liveEnabled, shortsMaxSeconds: config.shortsMaxSeconds, cloud: cloudEnabled() ? { url: config.cloudUrl, name: 'Minami Cloud' } : null });
+  res.json({ accountsUrl: config.accountsUrl, categories: CATEGORIES, liveEnabled: config.liveEnabled, shortsMaxSeconds: config.shortsMaxSeconds, cloud: cloudEnabled() ? { url: config.cloudUrl, name: 'Minami Cloud' } : null, musicRecognition: recognitionEnabled() });
 });
 
 api.get('/me', (req, res) => {
@@ -190,7 +191,7 @@ function videoDetail(req, v) {
     },
     subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ? ORDER BY lang').all(v.id)
       .map((t) => ({ ...t, url: `/media/videos/${v.id}/subs/${t.id}.vtt` })),
-    music: db.prepare('SELECT title, artist, album, year, source FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
+    music: db.prepare('SELECT title, artist, album, year, source, at_seconds FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
     me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin },
   };
 }
@@ -321,6 +322,16 @@ api.post('/videos/from-cloud', requireUser, requireActiveChannel, async (req, re
   }
 });
 
+/** Studio: identify the music again (keeps songs the creator typed in; replaces earlier recognized ones). */
+api.post('/videos/:id/recognize-music', requireUser, async (req, res) => {
+  const v = getVideo(req.params.id);
+  if (!isOwner(req, v)) return res.status(404).end();
+  if (!recognitionEnabled()) return res.status(400).json({ error: 'not_configured', message: 'Music recognition isn’t set up on this server (ACOUSTID_KEY / AUDD_API_TOKEN).' });
+  if (v.status !== 'ready') return res.status(400).json({ error: 'not_ready', message: 'Wait until the video has finished processing.' });
+  await queueRecognition(v.id, { force: true });
+  res.json({ music: db.prepare('SELECT title, artist, album, year, source, at_seconds FROM video_music WHERE video_id = ? ORDER BY position').all(v.id) });
+});
+
 api.get('/videos/:id/status', requireUser, (req, res) => {
   const v = getVideo(req.params.id);
   if (!isOwner(req, v)) return res.status(404).end();
@@ -340,9 +351,14 @@ api.patch('/videos/:id', requireUser, (req, res) => {
     CATEGORIES.includes(b.category) ? b.category : v.category, vis,
     b.is_short === undefined ? v.is_short : (b.is_short ? 1 : 0), vis === 'members' ? Math.max(1, Number(b.members_tier) || v.members_tier || 1) : null, v.id);
   if (Array.isArray(b.music)) {
+    // Songs that were already listed keep where they came from (tags / recognized) and their start time.
+    const before = db.prepare('SELECT * FROM video_music WHERE video_id = ?').all(v.id);
     db.prepare('DELETE FROM video_music WHERE video_id = ?').run(v.id);
-    b.music.filter((m) => m && clean(m.title, 200)).slice(0, 30).forEach((m, i) => db.prepare(`INSERT INTO video_music (video_id, position, title, artist, album, year, source) VALUES (?,?,?,?,?,?, 'manual')`)
-      .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4)));
+    b.music.filter((m) => m && clean(m.title, 200)).slice(0, 30).forEach((m, i) => {
+      const old = before.find((o) => o.title === clean(m.title, 200) && o.artist === clean(m.artist, 200));
+      db.prepare(`INSERT INTO video_music (video_id, position, title, artist, album, year, source, at_seconds) VALUES (?,?,?,?,?,?,?,?)`)
+        .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4), old?.source || 'manual', old?.at_seconds ?? null);
+    });
   }
   announceVideo(v.id); // first time it's public (or members-only) and ready
   res.json(videoDetail(req, getVideo(v.id)));

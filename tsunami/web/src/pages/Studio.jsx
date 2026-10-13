@@ -52,12 +52,26 @@ function Dashboard() {
 }
 
 /** Songs in the video ("Music" in the description): from the file's tags, or typed in. */
-function MusicEditor({ music, onChange }) {
+function MusicEditor({ music, onChange, videoId, canRecognize, ready }) {
+  const { notify } = useApp();
+  const [busy, setBusy] = useState(false);
   const set = (i, k, x) => onChange(music.map((m, j) => (j === i ? { ...m, [k]: x } : m)));
+  const recognize = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/videos/${videoId}/recognize-music`);
+      const found = r.music.filter((m) => m.source === 'recognized').length;
+      // Keep what's typed here; add newly recognized songs that aren't listed yet.
+      const key = (m) => `${m.title}|${m.artist}`.toLowerCase();
+      const have = new Set(music.map(key));
+      onChange([...music.filter((m) => m.title), ...r.music.filter((m) => m.source === 'recognized' && !have.has(key(m))).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year }))]);
+      notify(found ? `Found ${found} song${found === 1 ? '' : 's'}` : 'No music recognized in this video');
+    } catch (e) { notify(e.message); } finally { setBusy(false); }
+  };
   return (
     <div>
       <h4 className="font-medium flex items-center gap-2"><Icon name="music" size={20} />Music in this video</h4>
-      <p className="text-xs text-fg2 mb-3">Shown in the description with the artist and album. Music uploads fill this in from their tags.</p>
+      <p className="text-xs text-fg2 mb-3">Shown in the description with the artist and album. Music uploads fill this in from their tags{canRecognize ? ', and songs in other videos are identified automatically after processing' : ''}.</p>
       <div className="space-y-2">
         {music.map((m, i) => (
           <div key={i} className="grid grid-cols-[1fr_1fr_1fr_70px_auto] gap-2 items-center">
@@ -69,13 +83,16 @@ function MusicEditor({ music, onChange }) {
           </div>
         ))}
       </div>
-      <Button variant="text" className="-ml-3 mt-1" onClick={() => onChange([...music, { title: '', artist: '', album: '', year: '' }])}><Icon name="add" size={20} />Add song</Button>
+      <div className="flex flex-wrap gap-2 -ml-3 mt-1">
+        <Button variant="text" onClick={() => onChange([...music, { title: '', artist: '', album: '', year: '' }])}><Icon name="add" size={20} />Add song</Button>
+        {canRecognize && <Button variant="text" disabled={busy || !ready} onClick={recognize}><Icon name="music" size={20} />{busy ? 'Listening…' : 'Recognize music'}</Button>}
+      </div>
     </div>
   );
 }
 
 function EditVideo({ v, onClose, onSaved, categories }) {
-  const { notify } = useApp();
+  const { notify, cfg } = useApp();
   const tiers = useFetch('/studio/memberships');
   const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short,
     members_tier: v.members_tier || 1, music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
@@ -105,7 +122,7 @@ function EditVideo({ v, onClose, onSaved, categories }) {
               options={activeTiers.map((t) => ({ value: String(t.position), label: t.position === 1 ? `All members (${t.name} and up)` : `${t.name} and higher levels` }))} />
           )}
           {!activeTiers.length && tiers.data && <p className="text-xs text-fg2 -mt-2">Want members-only videos? <Link to="/studio/memberships" className="text-accent">Set up memberships</Link>.</p>}
-          <MusicEditor music={f.music} onChange={set('music')} />
+          <MusicEditor music={f.music} onChange={set('music')} videoId={v.id} canRecognize={!!cfg.musicRecognition} ready={v.status === 'ready'} />
           <Subtitles videoId={v.id} />
         </div>
         <div className="md:w-[280px] space-y-3">

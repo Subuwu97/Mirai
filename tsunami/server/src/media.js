@@ -7,6 +7,7 @@ import { db, now } from './db.js';
 import { run, makeThumb as ffThumb } from '../../../shared/media.js';
 import { announceVideo } from './notify.js';
 import { videoProfile, inputArgs, encoderArgs, CPU } from './hwaccel.js';
+import { queueRecognition } from './music.js';
 
 export const videoDir = (id) => path.join(MEDIA_DIR, 'videos', id);
 
@@ -200,6 +201,7 @@ function finish(video, dir) {
     .run(now(), video.id);
   fs.rm(path.join(dir, 'source-video.mp4'), { force: true }, () => {});
   announceVideo(video.id);
+  queueRecognition(video.id); // in the background: fills in "Music in this video"
 }
 
 export async function saveCustomThumb(videoId, tmpFile) {

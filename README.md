@@ -150,6 +150,30 @@ npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
 | Live | RTMP ingest from OBS → HLS, live chat (SSE), viewer counts, rolling thumbnails, recordings auto-published as "past live streams" |
 | Look | YouTube-style layout (collapsible guide, overlay drawer on watch), light/dark/device theme, mobile layout |
 
+### Music recognition
+
+When a video finishes processing, Tsunami works out what music is in it and fills in **Music in this video** in the description. Each song shows its title, artist and album, plus the time it starts (click it to jump there).
+
+There are two services to choose from, and you can use either or both:
+
+| Service | Good at | What leaves your server | Cost |
+|---|---|---|---|
+| **AcoustID** (MusicBrainz) | Music videos and song uploads: videos that are essentially one track | An audio fingerprint, not the audio itself | Free: get a key at [acoustid.org/new-application](https://acoustid.org/new-application) |
+| **AudD** | Shazam-style: songs anywhere in a video, including background music | Up to `AUDD_MAX_SAMPLES` (default 8) twelve-second clips per video | Free trial, then paid per lookup ([audd.io](https://audd.io)) |
+
+To turn it on, put the keys in `tsunami/server/.env` and restart:
+
+```
+ACOUSTID_KEY=your-acoustid-key
+AUDD_API_TOKEN=your-audd-token      # optional
+```
+
+How it behaves:
+- AcoustID is tried first. If it identifies the whole video as one song, AudD isn't asked, which saves lookups.
+- It never overwrites music the creator entered, or music that came from a file's own tags.
+- In Studio, the video details dialog has a **Recognize music** button to run it again, for example for older videos. You can still edit or remove anything it finds.
+- `MUSIC_RECOGNITION=off` turns it off without removing the keys. `ACOUSTID_URL` points at your own AcoustID server if you run one.
+
 ## What's in Minami Cloud
 
 | Area | Features |
@@ -360,5 +384,5 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 
 - Mail: POP3, scheduled send, Exchange ActiveSync, server-side Sieve scripts.
 - Accounts: phone-call codes and "tap Yes on your phone" prompts.
-- Tsunami: notifications, analytics graphs, auto-generated captions, payments for memberships, recognizing music inside ordinary videos. Recommendations are deliberately simple.
+- Tsunami: analytics graphs, auto-generated captions, payments for memberships. Recommendations are deliberately simple.
 - Cloud/Photos: desktop sync client (use WebDAV), office-document editing, server-side face recognition.

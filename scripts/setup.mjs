@@ -198,6 +198,9 @@ writeEnv(tsuEnvFile, {
   VIDEO_ENCODER: !tsuEnv.VIDEO_ENCODER || tsuEnv.VIDEO_ENCODER === 'libx264' ? 'auto' : tsuEnv.VIDEO_ENCODER,
   MAX_UPLOAD_MB: tsuEnv.MAX_UPLOAD_MB || 8192,
   MAX_RENDITION: tsuEnv.MAX_RENDITION || 2160,
+  // Music recognition for "Music in this video" (see README): free key at acoustid.org/new-application, optional AudD token.
+  ACOUSTID_KEY: tsuEnv.ACOUSTID_KEY || '',
+  AUDD_API_TOKEN: tsuEnv.AUDD_API_TOKEN || '',
   SUITE_SECRET: suiteSecret,
   CLOUD_INTERNAL_URL: internalUrl(cloudUrl, 4300),
   CLOUD_URL: cloudUrl,
@@ -452,6 +455,7 @@ if (newAdmin) {
   password: \x1b[1m${newAdmin.password}\x1b[0m
   Change the password after signing in, then delete ADMIN_CREDENTIALS.txt.`);
 }
+if (!tsuEnv.ACOUSTID_KEY && !tsuEnv.AUDD_API_TOKEN) console.log('\nTip: to recognize the music in uploaded videos, put a free AcoustID key (acoustid.org/new-application) in tsunami/server/.env as ACOUSTID_KEY — see README → Music recognition.');
 if (autoHost) console.log(`\nUsing this computer's network address \x1b[1m${host}\x1b[0m${host === 'localhost' ? ' (no network found — only this computer can connect; run setup again once it\'s online)' : ', so other devices on your network can sign in. If it changes, npm start updates everything by itself'}.`);
 console.log(`\n\x1b[32m✔ Setup complete.\x1b[0m  Run \x1b[1mnpm start\x1b[0m, then open ${tsunamiUrl}
   Accounts:  ${accountsUrl}/myaccount

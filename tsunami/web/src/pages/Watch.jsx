@@ -57,7 +57,7 @@ function Description({ v, onSeek }) {
       <div className={`whitespace-pre-wrap break-words mt-1 ${open ? '' : 'line-clamp-2'}`}>
         {v.description ? <RichText text={v.description} onSeek={onSeek} /> : <span className="text-fg2">No description has been added to this video.</span>}
       </div>
-      {open && v.music?.length > 0 && <MusicSection music={v.music} />}
+      {open && v.music?.length > 0 && <MusicSection music={v.music} onSeek={onSeek} />}
       {open && v.subtitles?.length > 0 && <p className="mt-4 text-xs text-fg2 flex items-center gap-1.5"><Icon name="cc" size={16} />Subtitles: {v.subtitles.map((t) => t.label).join(', ')}</p>}
       {open && (
         <div className="flex items-center gap-3 mt-6 mb-2">
@@ -70,8 +70,9 @@ function Description({ v, onSeek }) {
   );
 }
 
-/** "Music" section, like YouTube's: song, artist, album — from the file's tags or added by the creator. */
-function MusicSection({ music }) {
+/** "Music" section, like YouTube's: song, artist, album — from the file's tags, added by the creator, or recognized automatically. */
+function MusicSection({ music, onSeek }) {
+  const recognized = music.some((m) => m.source === 'recognized');
   return (
     <div className="mt-6" onClick={(e) => e.stopPropagation()}>
       <h3 className="font-bold text-base">Music</h3>
@@ -85,12 +86,15 @@ function MusicSection({ music }) {
               {m.artist && <Link to={`/results?search_query=${encodeURIComponent(m.artist)}`} className="block text-fg2 truncate hover:text-fg">{m.artist}</Link>}
               {(m.album || m.year) && <div className="text-xs text-fg2 truncate">{[m.album, m.year].filter(Boolean).join(' · ')}</div>}
             </div>
+            {m.at_seconds > 0 && <button type="button" onClick={() => onSeek?.(m.at_seconds)} className="ml-auto shrink-0 text-xs text-accent hover:underline tabular-nums" title="Play from here">{fmtTime(m.at_seconds)}</button>}
           </div>
         ))}
       </div>
+      {recognized && <p className="text-xs text-fg2 mt-3 flex items-center gap-1"><Icon name="info" size={14} />Music identified automatically</p>}
     </div>
   );
 }
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** Live likes / views / comments / subscribers for everyone on the page (Server-Sent Events). */
 function useLiveStats(id, ready, setV) {

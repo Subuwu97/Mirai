@@ -181,6 +181,7 @@ if (/user_id\s+INTEGER NOT NULL UNIQUE/.test(db.prepare(`SELECT sql FROM sqlite_
   })();
   db.pragma('foreign_keys = ON');
 }
+addColumn('video_music', 'at_seconds', 'INTEGER'); // where the song starts in the video (recognized music)
 addColumn('channels', 'is_primary', 'INTEGER NOT NULL DEFAULT 1'); // the account's own channel (comments and chat appear as it)
 addColumn('channels', 'status', `TEXT NOT NULL DEFAULT 'active'`);  // active | suspended
 addColumn('channels', 'status_reason', 'TEXT');
@@ -224,7 +225,7 @@ CREATE TABLE IF NOT EXISTS video_music (
   artist     TEXT NOT NULL DEFAULT '',
   album      TEXT NOT NULL DEFAULT '',
   year       TEXT NOT NULL DEFAULT '',
-  source     TEXT NOT NULL DEFAULT 'manual',  -- tags | manual
+  source     TEXT NOT NULL DEFAULT 'manual',  -- tags | manual | recognized
   PRIMARY KEY (video_id, position)
 );
 
