@@ -105,9 +105,11 @@ if (!skipInstall) {
   for (const d of WEB_PACKAGES.concat(SERVER_PACKAGES)) sh('npm install --no-audit --no-fund', path.join(root, d));
 }
 
-// Brand assets: each web app serves /brand/* from its own public folder. Missing files are copied from brand/
-// (files you've replaced there are left alone).
+// Brand assets: each web app serves /brand/* from its own public folder. Missing files are copied from brand/,
+// and copies that are an earlier unmodified suite version (brand/superseded.json) are updated. Files you've replaced
+// with your own are left alone.
 step('Copying brand assets');
+const superseded = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, 'brand', 'superseded.json'), 'utf8')); } catch { return {}; } })();
 const brandFiles = [
   ...fs.readdirSync(path.join(root, 'brand')).filter((f) => /\.(png|svg|jpg)$/.test(f)).map((f) => path.join(root, 'brand', f)),
   ...['svg', 'art'].flatMap((d) => fs.readdirSync(path.join(root, 'brand', d)).map((f) => path.join(root, 'brand', d, f))),
@@ -115,7 +117,11 @@ const brandFiles = [
 for (const pub of ['accounts/public', ...WEB_PACKAGES.map((d) => `${d}/public`)]) {
   const dest = path.join(root, pub, 'brand');
   fs.mkdirSync(dest, { recursive: true });
-  for (const f of brandFiles) if (!fs.existsSync(path.join(dest, path.basename(f)))) fs.copyFileSync(f, path.join(dest, path.basename(f)));
+  for (const f of brandFiles) {
+    const to = path.join(dest, path.basename(f));
+    const stale = fs.existsSync(to) && (superseded[path.basename(f)] || []).includes(crypto.createHash('sha256').update(fs.readFileSync(to)).digest('hex'));
+    if (!fs.existsSync(to) || stale) fs.copyFileSync(f, to);
+  }
 }
 
 // Shared by the suite's servers for calls to each other (Mail → Cloud, Tsunami → Cloud, Mail → Calendar).

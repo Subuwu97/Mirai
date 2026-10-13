@@ -18,6 +18,19 @@ const page = await browser.newPage();
 // [file suffix, size, icon share of the tile, corner radius]: "any" is a rounded tile; maskable fills the square
 // and keeps the icon inside the safe zone; 180 is the iOS home-screen icon (iOS rounds it itself).
 for (const [app, icon] of Object.entries(apps)) {
+  // An app with full artwork (brand/raster/<app>-logo.webp, e.g. Tsunami) uses it edge to edge; its own background
+  // is the tile. Maskable icons keep it inside the safe zone.
+  const art = path.join(B, 'raster', `${app}-logo.webp`);
+  if (fs.existsSync(art)) {
+    const src = `data:image/webp;base64,${fs.readFileSync(art).toString('base64')}`;
+    for (const [suffix, size, inner] of [['192', 192, 1], ['512', 512, 1], ['maskable-512', 512, 0.82], ['180', 180, 1]]) {
+      await page.setViewportSize({ width: size, height: size });
+      await page.setContent(`<body style="margin:0;background:#000;display:grid;place-items:center;width:${size}px;height:${size}px"><img src="${src}" style="width:${inner * size}px;height:${inner * size}px"></body>`);
+      await page.waitForFunction(() => document.images[0].complete);
+      await page.screenshot({ path: path.join(B, 'png', `${app}-${suffix}.png`) });
+    }
+    continue;
+  }
   const uri = `data:image/svg+xml;base64,${fs.readFileSync(path.join(B, 'svg', `${icon}.svg`)).toString('base64')}`;
   for (const [suffix, size, inner, radius] of [['192', 192, 0.72, 0.22], ['512', 512, 0.72, 0.22], ['maskable-512', 512, 0.58, 0], ['180', 180, 0.7, 0]]) {
     await page.setViewportSize({ width: size, height: size });

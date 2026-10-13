@@ -1,0 +1,6 @@
+{
+  "_note": "sha256 of earlier suite versions of brand files. Setup replaces a copy in an app only when it is one of these (so files you customised are kept).",
+  "icon-video.svg": [
+    "9f7113386de17757ffc1b4fd55dee58bea78ad5b6a6685cedc6728233c76ab88"
+  ]
+}
