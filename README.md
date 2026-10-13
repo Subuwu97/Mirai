@@ -83,7 +83,31 @@ npm run setup -- --tsunami-url https://tsunami.example.com --accounts-url https:
 
 Setup remembers the choice in `suite-settings.json`, so re-running it later keeps it. Re-running setup is safe: it keeps existing secrets and anything you added to the `.env` files by hand, and just updates URLs.
 
-Browsers only allow the microphone, camera, push notifications and installing the apps on `https://` addresses (or `localhost`). Over `http://192.168.x.x`, chat, mail, files, photos and videos all work, but Hikari voice and video calls and phone notifications need the HTTPS setup below.
+Browsers only allow the microphone, camera, screen sharing, push notifications and installing the apps on `https://` addresses (or `localhost`).
+
+### HTTPS on your home network (automatic)
+
+Without a domain, setup gives the apps that need it HTTPS on your network itself. These apps listen on a second, secure port:
+
+| App | Secure address |
+|---|---|
+| Mirai Account | `https://<ip>:4043` |
+| Hikari | `https://<ip>:4743` |
+| SoraLab | `https://<ip>:4843` |
+
+The old `http://` addresses explain and send people to the secure ones. That's what makes Hikari calls (mic, camera, screen share) and SoraLab recording work on every phone and PC. The other apps stay on `http://` and work as before.
+
+The certificate comes from the suite's own little certificate authority. Setup creates it once and keeps it with Mirai Account's data, so backups include it. Each device trusts it once:
+
+1. Open `https://<ip>:4043/certificate`. The first time, the browser warns that the connection isn't private: choose *Advanced → Continue*.
+2. Download the certificate and follow the steps for that device (iPhone, Android, Windows, Mac, Firefox).
+3. The warning is gone for good, and installing the apps and notifications work too.
+
+Good to know:
+- Until a device trusts the certificate, clicking past the warning still lets calls work.
+- The certificate follows your computer's address: when the IP changes, `npm start` makes a new one automatically, and devices that trust the authority don't need to do anything.
+- It renews itself before it expires.
+- To turn this off: `npm run setup -- --lan-https off`.
 
 ### HTTPS with your own domain
 
