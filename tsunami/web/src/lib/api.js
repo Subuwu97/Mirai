@@ -30,9 +30,11 @@ export const api = {
 };
 
 /** Upload with progress events (fetch can't report upload progress). */
-export function uploadWithProgress(url, formData, onProgress) {
+/** opts.onStart(xhr) hands back the request so a caller can cancel it (xhr.abort()). */
+export function uploadWithProgress(url, formData, onProgress, opts = {}) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    opts.onStart?.(xhr);
     xhr.open('POST', `/api${url}`);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     xhr.onload = () => {
@@ -41,6 +43,7 @@ export function uploadWithProgress(url, formData, onProgress) {
       xhr.status < 300 ? resolve(data) : reject(new ApiError(xhr.status, data));
     };
     xhr.onerror = () => reject(new ApiError(0, { message: 'Network error during upload' }));
+    xhr.onabort = () => reject(new ApiError(0, { message: 'Upload cancelled', cancelled: true }));
     xhr.send(formData);
     uploadWithProgress.abort = () => xhr.abort();
   });
