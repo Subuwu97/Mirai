@@ -9,6 +9,7 @@ Self-hosted apps that share one Google-style account:
 - **Mirai Photos** — phone backup, timeline, albums, people and places, stored in Minami Cloud
 - **Mirai Calendar** and **Mirai Contacts** — with CalDAV/CardDAV sync for iPhone, Android and Thunderbird
 - **Hikari by Mirai** (optional, [its own repo](https://github.com/Subuwu97/hikari)) — Discord-style chat with servers, voice, video and screen share
+- **SoraLab by Mirai Creative Suite** (optional, [its own repo](https://github.com/Subuwu97/soralab)) — creative apps in the browser: photo, illustration, video, motion, layout, UI/UX, animation, audio and PDF
 
 Sign in once and you're signed into all of them (and any other app you register — Mirai, Tohoku, Aria…).
 
@@ -248,6 +249,31 @@ Once it's set up, the rest of the suite picks it up:
 - It appears in every app's launcher.
 
 Voice and video go directly between browsers. For callers on other networks, set up a TURN server (see Hikari's README). Use `--hikari-dir` if you cloned it somewhere else.
+
+## SoraLab by Mirai Creative Suite
+
+SoraLab lives in its own repo: [github.com/Subuwu97/soralab](https://github.com/Subuwu97/soralab). It's a set of creative apps in the browser:
+- **Sora Kōsaku** (image crafting), **Sora Eshi** (illustration) and **Sora Hikari** (photo/light management);
+- **Sora Eizō** (video editing), **Sora Ugoki** (motion graphics) and **Sora ANI** (animation);
+- **Sora Keishiki** (layout/publishing) and **Sora UI/UX** (interface design);
+- plus **Sora Paint**, **Sora Express**, **Sora PDF**, **Sora Audio** and **Sora Encoder**.
+
+Sign in on SoraLab's own screen with your Mirai Account. Projects are saved with version history and can be shared and commented on. You can open and save files in Minami Cloud, and video exports can go straight to Tsunami. Video renders use the same GPU encoder detection as Tsunami.
+
+To add it, clone it **next to** this folder and run setup again:
+
+```
+cd ..  &&  git clone https://github.com/Subuwu97/soralab  &&  cd mirai
+npm run setup          # registers SoraLab, writes soralab/server/.env, installs and builds it
+npm start              # now also starts SoraLab on http://localhost:4800
+```
+
+Like Hikari, the suite then picks it up:
+- `npm start`, `npm run dev` and `npm run backup` include it.
+- `--domain` adds a `soralab.<domain>` site to the Caddyfile (or use `--soralab-url`).
+- It appears in every app's launcher.
+
+Use `--soralab-dir` if you cloned it somewhere else.
 
 ## What's in Mirai Account
 
