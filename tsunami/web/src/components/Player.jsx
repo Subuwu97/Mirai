@@ -10,8 +10,9 @@ const qualityLabel = (h) => `${h}p${h >= 2160 ? ' 4K' : h >= 1440 ? ' HD' : h >=
  * HLS video player with YouTube-style controls and keyboard shortcuts
  * (k/space play, j/l ±10s, ←/→ ±5s, f fullscreen, m mute, t theater, c captions, 0–9 seek).
  * subtitles: [{ id, lang, label, url }] (WebVTT).
+ * mini: compact controls for the corner mini player (onExpand / onClose). onVideo receives the <video> element.
  */
-export default function Player({ src, poster, subtitles = [], autoPlay = true, startAt = 0, live = false, onProgress, onEnded, onPlay, onNext, theater, onTheater, className = '' }) {
+export default function Player({ src, poster, subtitles = [], autoPlay = true, startAt = 0, live = false, onProgress, onEnded, onPlay, onNext, theater, onTheater, mini = false, onExpand, onClose, onVideo, className = '' }) {
   const wrap = useRef(null);
   const video = useRef(null);
   const hlsRef = useRef(null);
@@ -36,6 +37,24 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
   const [hover, setHover] = useState(null);
   const [flash, setFlash] = useState(null);
   const [error, setError] = useState(null);
+  const [pip, setPip] = useState(false);
+  const pipOk = typeof document !== 'undefined' && document.pictureInPictureEnabled && !live;
+
+  useEffect(() => { onVideo?.(video.current); return () => onVideo?.(null); }, [onVideo]);
+  useEffect(() => {
+    const v = video.current;
+    if (!v) return;
+    const on = () => setPip(true); const off = () => setPip(false);
+    v.addEventListener('enterpictureinpicture', on); v.addEventListener('leavepictureinpicture', off);
+    return () => { v.removeEventListener('enterpictureinpicture', on); v.removeEventListener('leavepictureinpicture', off); };
+  }, []);
+  // The browser's own picture-in-picture window: floats above other apps and tabs.
+  const togglePip = useCallback(() => {
+    const v = video.current;
+    if (!v) return;
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else v.requestPictureInPicture?.().catch(() => {});
+  }, []);
 
   // ---- source
   useEffect(() => {
@@ -124,6 +143,11 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
       const v = video.current;
       if (!v) return;
       const key = e.key.toLowerCase();
+      // The mini player shares the page with other content: only k (play/pause), m (mute) and i (expand).
+      if (mini) {
+        if (key === 'k') toggle(); else if (key === 'm') setMuted((m) => !m); else if (key === 'i') onExpand?.();
+        return;
+      }
       if (key === 'k' || key === ' ') { e.preventDefault(); toggle(); poke(); }
       else if (key === 'j') seekBy(-10);
       else if (key === 'l') seekBy(10);
@@ -137,10 +161,11 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
       else if (key === 'arrowdown' && document.activeElement === wrap.current) { e.preventDefault(); setVolume((x) => Math.max(0, x - 0.05)); }
       else if (/^[0-9]$/.test(key) && v.duration && !live) v.currentTime = (Number(key) / 10) * v.duration;
       else if (key === 'n' && e.shiftKey) onNext?.();
+      else if (key === 'i' && !live) document.dispatchEvent(new CustomEvent('tsu-miniplayer'));
     };
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
-  }, [toggle, seekBy, toggleFs, onTheater, onNext, poke, live, toggleCc]);
+  }, [toggle, seekBy, toggleFs, onTheater, onNext, poke, live, toggleCc, mini, onExpand, onClose]);
 
   const pct = dur ? (time / dur) * 100 : 0;
   const setLevelTo = (i) => { setLevel(i); if (hlsRef.current) hlsRef.current.currentLevel = i; setMenu(null); };
@@ -155,7 +180,7 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
     <div ref={wrap} tabIndex={-1} onMouseMove={poke} onMouseLeave={() => !video.current?.paused && setShowUi(false)}
       className={`group/player relative bg-black overflow-hidden outline-none select-none ${showUi ? '' : 'cursor-none'} ${className}`}>
       <video ref={video} poster={poster} playsInline className="w-full h-full object-contain"
-        onClick={toggle} onDoubleClick={toggleFs}
+        onClick={toggle} onDoubleClick={mini ? onExpand : toggleFs}
         onPlay={() => { setPlaying(true); poke(); onPlay?.(); }}
         onPause={() => { setPlaying(false); setShowUi(true); report(true); }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); report(false); }}
@@ -170,8 +195,23 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
       {error && <div className="absolute inset-0 grid place-items-center text-white bg-black/70 text-lg px-6 text-center">{error}</div>}
       {flash && <div className="absolute inset-0 grid place-items-center pointer-events-none"><span className="w-16 h-16 rounded-full bg-black/50 grid place-items-center animate-ping [animation-iteration-count:1]"><Icon name={flash} size={36} className="text-white" /></span></div>}
 
+      {pip && <div className="absolute inset-0 grid place-items-center bg-black text-white/80 text-sm text-center px-4">Playing in picture-in-picture<button type="button" onClick={togglePip} className="absolute bottom-4 px-3 h-8 rounded-full bg-white/15 hover:bg-white/25">Bring it back</button></div>}
+
+      {mini ? (
+        <div className={`absolute inset-0 transition-opacity duration-200 ${showUi || !playing ? 'opacity-100' : 'opacity-0'}`} onClick={(e) => e.target === e.currentTarget && toggle()}>
+          <div className="absolute inset-0 bg-black/30 pointer-events-none" />
+          <button type="button" onClick={onExpand} className="absolute left-2 top-2 w-9 h-9 grid place-items-center rounded-full text-white hover:bg-white/15" title="Expand (i)" aria-label="Expand"><Icon name="expand" size={22} /></button>
+          <button type="button" onClick={onClose} className="absolute right-2 top-2 w-9 h-9 grid place-items-center rounded-full text-white hover:bg-white/15" title="Close" aria-label="Close mini player"><Icon name="close" size={24} /></button>
+          <button type="button" onClick={toggle} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 grid place-items-center rounded-full text-white hover:bg-white/15" aria-label={playing ? 'Pause (k)' : 'Play (k)'}><Icon name={playing ? 'pause' : 'play'} size={40} /></button>
+          {onNext && <button type="button" onClick={onNext} className="absolute left-1/2 top-1/2 translate-x-8 -translate-y-1/2 w-11 h-11 grid place-items-center rounded-full text-white hover:bg-white/15" aria-label="Next"><Icon name="next" size={28} /></button>}
+          {pipOk && <button type="button" onClick={togglePip} className="absolute right-2 bottom-3 w-9 h-9 grid place-items-center rounded-full text-white hover:bg-white/15" title="Picture-in-picture" aria-label="Picture-in-picture"><Icon name="pip" size={20} /></button>}
+          <span className="absolute left-3 bottom-3 text-white text-xs tabular-nums">{fmt(time)} / {fmt(dur)}</span>
+        </div>
+      ) : null}
+      {mini && !live && <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25 pointer-events-none"><div className="h-full bg-accent" style={{ width: `${pct}%` }} /></div>}
+
       {/* controls */}
-      <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-200 ${showUi || !playing ? 'opacity-100' : 'opacity-0'}`}>
+      <div className={`absolute inset-x-0 bottom-0 transition-opacity duration-200 ${mini ? 'hidden' : ''} ${showUi || !playing ? 'opacity-100' : 'opacity-0'}`}>
         <div className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />
         <div className="relative px-3">
           {!live && (
@@ -241,6 +281,8 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
                 </div>
               )}
             </div>
+            {pipOk && !fs && <button type="button" onClick={togglePip} className="hidden sm:grid w-11 h-12 place-items-center" title="Picture-in-picture"><Icon name="pip" size={24} /></button>}
+            {onTheater && !fs && <button type="button" onClick={() => document.dispatchEvent(new CustomEvent('tsu-miniplayer'))} className="hidden md:grid w-11 h-12 place-items-center" title="Miniplayer (i)"><Icon name="miniplayer" size={24} /></button>}
             {onTheater && !fs && <button type="button" onClick={onTheater} className="hidden md:grid w-11 h-12 place-items-center" title={theater ? 'Default view (t)' : 'Theater mode (t)'}><Icon name="theater" size={26} /></button>}
             <button type="button" onClick={toggleFs} className="w-11 h-12 grid place-items-center" title="Full screen (f)"><Icon name={fs ? 'exitFull' : 'fullscreen'} size={28} /></button>
           </div>

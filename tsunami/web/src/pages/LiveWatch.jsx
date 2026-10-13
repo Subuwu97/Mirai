@@ -5,6 +5,7 @@ import { Avatar, Spinner, Empty, Button } from '../components/ui.jsx';
 import { SubscribeButton, RichText } from '../components/Social.jsx';
 import { MemberBadge } from '../components/Membership.jsx';
 import Icon from '../components/Icons.jsx';
+import { close as closeMiniPlayer } from '../lib/miniplayer.js';
 import { api, loginUrl } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
 import { compact, subs, timeAgo } from '../lib/format.js';
@@ -68,6 +69,7 @@ function Chat({ stream, live }) {
 }
 
 export default function LiveWatch() {
+  useEffect(() => { closeMiniPlayer(); }, []); // only one video plays at a time
   const { id } = useParams();
   const { data: s, setData, loading } = useFetch(`/live/${id}`);
   const [viewers, setViewers] = useState(0);

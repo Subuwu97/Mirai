@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import Player from '../components/Player.jsx';
+import { play as playVideo, attach, detach, updateHandlers, seek as seekTo } from '../lib/miniplayer.js';
 import { VideoRow } from '../components/VideoCard.jsx';
 import { Avatar, Pill, Spinner, Empty, IconButton, Menu } from '../components/ui.jsx';
 import { SubscribeButton, Comments, RichText, ShareDialog } from '../components/Social.jsx';
@@ -165,8 +165,7 @@ export default function Watch() {
   const [theater, setTheater] = useState(() => localStorage.getItem('tsu-theater') === '1');
   const [autoplay, setAutoplay] = useState(() => localStorage.getItem('tsu-autoplay') !== '0');
   const [time, setTime] = useState(0);
-  const playerBox = useRef(null);
-  const viewed = useRef(null);
+  const [slot, setSlot] = useState(null);
   const v = data;
 
   useEffect(() => { localStorage.setItem('tsu-theater', theater ? '1' : '0'); }, [theater]);
@@ -187,26 +186,30 @@ export default function Watch() {
 
   const goNext = useCallback(() => { if (nextVideo) nav(`/watch?v=${nextVideo.id}${nextVideo.list ? `&list=${nextVideo.list}` : ''}`); }, [nextVideo, nav]);
 
-  const onProgress = useCallback((t) => { setTime(t); if (me.user) api.post(`/videos/${id}/progress`, { t }).catch(() => {}); }, [id, me.user]);
-  const onPlay = useCallback(() => {
-    if (viewed.current === id) return;
-    viewed.current = id;
-    setTimeout(() => api.post(`/videos/${id}/view`).catch(() => {}), 5000);
-  }, [id]);
-  const seek = (s) => { const el = playerBox.current?.querySelector('video'); if (el) { el.currentTime = s; el.play(); window.scrollTo({ top: 0, behavior: 'smooth' }); } };
+  const ready = v?.status === 'ready' && v.id === id;
+  const resumeAt = v ? (tParam || (v.me.resume_at > 10 && v.me.resume_at < v.duration - 15 ? v.me.resume_at : 0)) : 0;
+  // The app's shared player plays this video on top of the placeholder below; leaving the page keeps it going
+  // in the mini player. (Progress saving and view counting happen in the shared player.)
+  const handlers = useMemo(() => ({
+    onProgress: (t) => setTime(t), onEnded: () => { if (autoplay) goNext(); }, onNext: nextVideo ? goNext : undefined,
+    theater, onTheater: () => setTheater((x) => !x),
+  }), [autoplay, goNext, nextVideo, theater]);
+  useEffect(() => {
+    if (!slot || !ready) return undefined;
+    playVideo(v, { startAt: resumeAt });
+    attach(slot, handlers, { next: nextVideo, list, autoplay });
+    return () => detach(slot);
+  }, [slot, ready, v?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (slot && ready) updateHandlers(handlers, { next: nextVideo, list, autoplay }); }, [handlers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seek = (s) => { seekTo(s); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   if (!id) return <Empty title="No video selected" />;
   if (loading && !v) return <div className="grid place-items-center h-[60vh]"><Spinner size={48} /></div>;
   if (error?.body?.error === 'members_only') return <MembersOnly body={error.body} onJoined={reload} />;
   if (error || !v) return <Empty icon="eyeOff" title="This video isn't available anymore">It may have been removed, or set to private by its owner.</Empty>;
 
-  const resume = tParam || (v.me.resume_at > 10 && v.me.resume_at < v.duration - 15 ? v.me.resume_at : 0);
-
   const player = v.status === 'ready' ? (
-    <Player key={v.id} src={v.hls} poster={v.thumb} subtitles={v.subtitles} startAt={resume} onProgress={onProgress} onPlay={onPlay}
-      onEnded={() => autoplay && goNext()} onNext={nextVideo ? goNext : undefined}
-      theater={theater} onTheater={() => setTheater((t) => !t)}
-      className={theater ? 'w-full h-[min(56.25vw,calc(100vh-169px))] max-h-[calc(100vh-169px)] min-h-[480px]' : 'w-full aspect-video sm:rounded-xl'} />
+    <div ref={setSlot} className={`bg-black ${theater ? 'w-full h-[min(56.25vw,calc(100vh-169px))] max-h-[calc(100vh-169px)] min-h-[480px]' : 'w-full aspect-video sm:rounded-xl'}`} />
   ) : (
     <div className="aspect-video sm:rounded-xl bg-black text-white grid place-items-center text-center p-6">
       {v.status === 'removed' ? <div><Icon name="block" size={48} className="mx-auto text-white/70" /><p className="text-lg mt-3">This video was removed by a Tsunami admin</p><p className="text-sm text-white/60 mt-2">{v.removed_reason}</p><p className="text-xs text-white/40 mt-4">Only you{v.me.is_admin ? ' and admins' : ''} can see this page.</p></div>
@@ -235,10 +238,10 @@ export default function Watch() {
 
   return (
     <div className={theater ? '' : 'max-w-[1754px] mx-auto px-0 sm:px-6 pt-0 sm:pt-6'}>
-      {theater && <div ref={playerBox} className="bg-black">{player}</div>}
+      {theater && <div className="bg-black">{player}</div>}
       <div className={`flex flex-col lg:flex-row gap-6 ${theater ? 'max-w-[1754px] mx-auto px-4 sm:px-6 pt-6' : ''}`}>
         <div className="flex-1 min-w-0">
-          {!theater && <div ref={playerBox} className="sm:rounded-xl overflow-hidden">{player}</div>}
+          {!theater && <div className="sm:rounded-xl overflow-hidden">{player}</div>}
           <div className="px-4 sm:px-0">
             <h1 className="text-xl font-bold mt-3 leading-7 break-words">{v.title}</h1>
             <div className="flex flex-wrap items-center justify-between gap-3 mt-3">

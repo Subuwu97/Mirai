@@ -4,6 +4,7 @@ import Hls from 'hls.js';
 import Icon from '../components/Icons.jsx';
 import { Avatar, IconButton, Empty, Spinner } from '../components/ui.jsx';
 import { SubscribeButton, Comments, ShareDialog } from '../components/Social.jsx';
+import { close as closeMiniPlayer } from '../lib/miniplayer.js';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
 import { compact } from '../lib/format.js';
@@ -80,6 +81,7 @@ function SideActions({ v, setV, onComments }) {
 }
 
 export default function Shorts() {
+  useEffect(() => { closeMiniPlayer(); }, []); // only one video plays at a time
   const { id } = useParams();
   const nav = useNavigate();
   const [items, setItems] = useState([]);
