@@ -54,8 +54,16 @@ function refresh(ip) {
   } catch { console.error('Couldn’t update the addresses automatically. Run npm run setup, then restart.'); }
 }
 
+/** The network HTTPS certificate (Hikari, SoraLab) is within 30 days of expiring: setup makes a new one. */
+function certExpiring() {
+  try { return JSON.parse(fs.readFileSync(path.join(root, 'accounts', 'data', 'lan-tls', 'lan.json'), 'utf8')).expires < Date.now() + 30 * 864e5; } catch { return false; }
+}
+
 const first = changedIp();
 if (first) refresh(first);
+else if (certExpiring()) {
+  try { execFileSync(process.execPath, [path.join(root, 'scripts', 'setup.mjs'), '--skip-install', '--skip-build'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] }); } catch { /* keep the old one */ }
+}
 
 let running = null;
 let restarting = false;

@@ -13,6 +13,7 @@
 //   npm run setup -- --calendar-url https://calendar.example.com --contacts-url https://contacts.example.com
 //   npm run setup -- --hikari-url https://hikari.example.com   (Hikari by Mirai, if it's cloned next to this folder: ../hikari)
 //   npm run setup -- --soralab-url https://soralab.example.com (SoraLab by Mirai Creative Suite, if it's cloned next to this folder: ../soralab)
+//   npm run setup -- --lan-https off                      (no built-in HTTPS for Hikari and SoraLab on the network; see below)
 //   npm run setup -- --mail-hostname mx.example.com --email-domain example.com --outbound smtp://user:pass@smtp.relay.com:587
 //   npm run setup -- --standard-ports        (mail on 25/587/465/143/993 instead of 2525/2587/1465/1143/1993)
 //   npm run setup -- --tls-key /path/privkey.pem --tls-cert /path/fullchain.pem   (real certificate for IMAP/SMTP)
@@ -56,16 +57,24 @@ const autoHost = !opt('domain') && (!opt('host') || opt('host') === 'auto');
 const host = autoHost ? (detectLanIp() || saved.host || 'localhost') : (opt('host') || 'localhost');
 // --domain example.com puts every app on its own https:// subdomain behind Caddy (see writeCaddyfile below).
 const siteDomain = opt('domain')?.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+// Hikari's calls and SoraLab's recording need the mic, camera and screen, which browsers only allow on https:// pages
+// (or localhost). Without a domain, those two — and Mirai Account, which they sign in through — also serve HTTPS on
+// this network themselves (Account 4043, Hikari 4743, SoraLab 4843), with a certificate from the suite's own local
+// certificate authority. Trust that once per device (each of them offers it to download) and the browser stops
+// warning. Their old http:// addresses send people to the secure ones. --lan-https off turns this off.
+const lanHttps = !siteDomain && host !== 'localhost' && (opt('lan-https') || (saved.lanHttps === false ? 'off' : 'on')) !== 'off';
+const LAN_HTTPS_PORTS = { accounts: 4043, hikari: 4743, soralab: 4843 };
 const defaultUrl = (sub, port) => (siteDomain ? `https://${sub}.${siteDomain}` : `http://${host}:${port}`);
 const tsunamiUrl = (opt('tsunami-url') || defaultUrl('tsunami', 4100)).replace(/\/$/, '');
-const accountsUrl = (opt('accounts-url') || defaultUrl('accounts', 4000)).replace(/\/$/, '');
+const accountsUrl = (opt('accounts-url') || (lanHttps ? `https://${host}:${LAN_HTTPS_PORTS.accounts}` : defaultUrl('accounts', 4000))).replace(/\/$/, '');
 const mailUrl = (opt('mail-url') || defaultUrl('mail', 4200)).replace(/\/$/, '');
 const cloudUrl = (opt('cloud-url') || defaultUrl('cloud', 4300)).replace(/\/$/, '');
 const photosUrl = (opt('photos-url') || defaultUrl('photos', 4400)).replace(/\/$/, '');
 const calendarUrl = (opt('calendar-url') || defaultUrl('calendar', 4500)).replace(/\/$/, '');
 const contactsUrl = (opt('contacts-url') || defaultUrl('contacts', 4600)).replace(/\/$/, '');
 
-// The apps never handle TLS themselves: an https:// URL means a reverse proxy (Caddy, nginx…) in front, so the
+
+// The apps never handle TLS themselves (apart from the network HTTPS above): an https:// URL means a reverse proxy (Caddy, nginx…) in front, so the
 // app keeps listening on its usual local port and the proxy forwards to it. Plain http:// URLs are served directly.
 const isHttps = (u) => u.startsWith('https:');
 const listenPort = (u, def) => (isHttps(u) ? def : Number(new URL(u).port) || 80);
@@ -79,13 +88,13 @@ const SERVER_PACKAGES = ['accounts', 'tsunami/server', 'mail/server', 'cloud/ser
 // --hikari-dir), setup registers it, writes its settings and builds it, and npm start / backups / HTTPS include it.
 const hikariDir = path.resolve(root, opt('hikari-dir') || path.join('..', 'hikari'));
 const hikariPresent = fs.existsSync(path.join(hikariDir, 'server', 'package.json')) && fs.existsSync(path.join(hikariDir, 'web', 'package.json'));
-const hikariUrl = (opt('hikari-url') || defaultUrl('hikari', 4700)).replace(/\/$/, '');
+const hikariUrl = (opt('hikari-url') || (lanHttps ? `https://${host}:${LAN_HTTPS_PORTS.hikari}` : defaultUrl('hikari', 4700))).replace(/\/$/, '');
 const HIKARI_WEB = path.relative(root, path.join(hikariDir, 'web'));
 if (hikariPresent) { WEB_PACKAGES.push(HIKARI_WEB); SERVER_PACKAGES.push(path.relative(root, path.join(hikariDir, 'server'))); }
 // SoraLab by Mirai Creative Suite (photo, design, layout, video, motion, audio and PDF apps) has its own repo too: ../soralab or --soralab-dir.
 const soralabDir = path.resolve(root, opt('soralab-dir') || path.join('..', 'soralab'));
 const soralabPresent = fs.existsSync(path.join(soralabDir, 'server', 'package.json')) && fs.existsSync(path.join(soralabDir, 'web', 'package.json'));
-const soralabUrl = (opt('soralab-url') || defaultUrl('soralab', 4800)).replace(/\/$/, '');
+const soralabUrl = (opt('soralab-url') || (lanHttps ? `https://${host}:${LAN_HTTPS_PORTS.soralab}` : defaultUrl('soralab', 4800))).replace(/\/$/, '');
 const SORALAB_WEB = path.relative(root, path.join(soralabDir, 'web'));
 if (soralabPresent) { WEB_PACKAGES.push(SORALAB_WEB); SERVER_PACKAGES.push(path.relative(root, path.join(soralabDir, 'server'))); }
 const sh = (cmd, cwd = root) => execSync(cmd, { cwd, stdio: 'inherit' });
@@ -140,6 +149,53 @@ const accEnvFile = path.join(root, 'accounts', '.env');
 const accEnv = readEnv(accEnvFile);
 // The suite was called Hy:Rain, then briefly Minami; existing installs move to Mirai automatically.
 const OLD_BRANDS = ['Hy:Rain', 'Minami'];
+// ---------------------------------------------------------------- network HTTPS (local certificate authority)
+const lanTlsDir = path.resolve(root, 'accounts', accEnv.DATA_DIR || 'data', 'lan-tls'); // in accounts' data, so backups keep it
+const lanTls = lanHttps ? await ensureLanCertificate() : null;
+async function ensureLanCertificate() {
+  const { default: selfsigned } = await import('selfsigned');
+  const f = (n) => path.join(lanTlsDir, n);
+  fs.mkdirSync(lanTlsDir, { recursive: true });
+  const os = await import('node:os');
+  const machine = os.hostname().toLowerCase().replace(/[^a-z0-9.-]/g, '');
+  // The authority is made once (10 years) and kept, so devices that trust it keep working when the address changes.
+  if (!fs.existsSync(f('ca.crt')) || !fs.existsSync(f('ca.key'))) {
+    step('Creating the suite\'s local certificate authority (for HTTPS on your network)');
+    const ca = await selfsigned.generate([{ name: 'commonName', value: `Mirai suite local CA (${machine || 'server'})` }, { name: 'organizationName', value: 'Mirai suite' }], {
+      keySize: 2048, algorithm: 'sha256', notAfterDate: new Date(Date.now() + 3650 * 864e5),
+      extensions: [{ name: 'basicConstraints', cA: true, critical: true }, { name: 'keyUsage', keyCertSign: true, cRLSign: true, digitalSignature: true, critical: true }],
+    });
+    fs.writeFileSync(f('ca.key'), ca.private, { mode: 0o600 });
+    fs.writeFileSync(f('ca.crt'), ca.cert);
+    fs.rmSync(f('lan.json'), { force: true });
+  }
+  // The server certificate names this computer's address; remade when the address changes or it's within 30 days of
+  // expiring (397 days, the longest phones accept).
+  const names = [...new Set([host, 'localhost', machine, machine && !machine.includes('.') ? `${machine}.local` : null].filter(Boolean))];
+  const info = (() => { try { return JSON.parse(fs.readFileSync(f('lan.json'), 'utf8')); } catch { return {}; } })();
+  if (JSON.stringify(info.names) !== JSON.stringify(names) || !(info.expires > Date.now() + 30 * 864e5) || !fs.existsSync(f('lan.crt'))) {
+    step(`Creating the HTTPS certificate for ${host}`);
+    const expires = Date.now() + 397 * 864e5;
+    const leaf = await selfsigned.generate([{ name: 'commonName', value: host }], {
+      keySize: 2048, algorithm: 'sha256', notAfterDate: new Date(expires),
+      ca: { key: fs.readFileSync(f('ca.key'), 'utf8'), cert: fs.readFileSync(f('ca.crt'), 'utf8') },
+      extensions: [
+        { name: 'basicConstraints', cA: false, critical: true },
+        { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
+        { name: 'extKeyUsage', serverAuth: true },
+        { name: 'subjectAltName', altNames: [...names.map((n) => (/^[\d.]+$/.test(n) || n.includes(':') ? { type: 7, ip: n } : { type: 2, value: n })), { type: 7, ip: '127.0.0.1' }] },
+      ],
+    });
+    fs.writeFileSync(f('lan.key'), leaf.private, { mode: 0o600 });
+    fs.writeFileSync(f('lan.crt'), `${leaf.cert.trim()}\n${fs.readFileSync(f('ca.crt'), 'utf8').trim()}\n`); // full chain
+    fs.writeFileSync(f('lan.json'), JSON.stringify({ names, expires }));
+  }
+  return { cert: f('lan.crt'), key: f('lan.key'), ca: f('ca.crt') };
+}
+const lanTlsEnv = (app) => (lanTls && new URL({ accounts: accountsUrl, hikari: hikariUrl, soralab: soralabUrl }[app]).port === String(LAN_HTTPS_PORTS[app])
+  ? { HTTPS_PORT: LAN_HTTPS_PORTS[app], TLS_CERT: lanTls.cert, TLS_KEY: lanTls.key, LAN_CA_CERT: lanTls.ca, TRUST_PROXY: 'false' }
+  : { HTTPS_PORT: '', TLS_CERT: '', TLS_KEY: '', LAN_CA_CERT: '' });
+
 const brand = opt('brand') || (accEnv.BRAND_NAME && !OLD_BRANDS.includes(accEnv.BRAND_NAME) ? accEnv.BRAND_NAME : 'Mirai');
 const domain = (opt('email-domain') || accEnv.EMAIL_DOMAIN || siteDomain || 'mirai.net').toLowerCase();
 const mailEnvFile = path.join(root, 'mail', 'server', '.env');
@@ -161,6 +217,7 @@ writeEnv(accEnvFile, {
   ALLOW_SIGNUP: accEnv.ALLOW_SIGNUP || 'true',
   COOKIE_SECURE: accountsUrl.startsWith('https') ? 'true' : 'false',
   TRUST_PROXY: proxied(accountsUrl, accEnv),
+  ...lanTlsEnv('accounts'),
 }, `${brand} Account server — generated by npm run setup`);
 
 // The server admin account (Tsunami admin panel, …): created once with a generated password.
@@ -374,6 +431,7 @@ if (hikariPresent) {
     TSUNAMI_URL: tsunamiUrl,
     TSUNAMI_INTERNAL_URL: internalUrl(tsunamiUrl, 4100),
     CALENDAR_URL: calendarUrl,
+    ...lanTlsEnv('hikari'),
   }, 'Hikari by Mirai — generated by the suite\'s npm run setup');
 }
 
@@ -403,6 +461,7 @@ if (soralabPresent) {
     VIDEO_ENCODER: slEnv.VIDEO_ENCODER || tsuEnv.VIDEO_ENCODER || 'auto',
     ...(tsuEnv.FFMPEG_PATH ? { FFMPEG_PATH: tsuEnv.FFMPEG_PATH } : {}),
     ...(tsuEnv.FFPROBE_PATH ? { FFPROBE_PATH: tsuEnv.FFPROBE_PATH } : {}),
+    ...lanTlsEnv('soralab'),
   }, 'SoraLab by Mirai Creative Suite — generated by the suite\'s npm run setup');
 }
 
@@ -457,7 +516,7 @@ if (!skipBuild) {
 // For every https:// URL, Caddy gets a free certificate (Let's Encrypt / ZeroSSL) and forwards to the app.
 const caddyFile = path.join(root, 'Caddyfile');
 const sites = [[accountsUrl, 4000], [tsunamiUrl, 4100], [mailUrl, 4200], [cloudUrl, 4300], [photosUrl, 4400], [calendarUrl, 4500], [contactsUrl, 4600], ...(hikariPresent ? [[hikariUrl, 4700]] : []), ...(soralabPresent ? [[soralabUrl, 4800]] : [])]
-  .filter(([u]) => isHttps(u));
+  .filter(([u]) => isHttps(u) && !(lanTls && Object.values(LAN_HTTPS_PORTS).map(String).includes(new URL(u).port)));
 if (sites.length) {
   step('Writing Caddyfile (HTTPS)');
   const acmeEmail = opt('acme-email') || `postmaster@${domain}`;
@@ -491,7 +550,7 @@ ${blocks.join('\n\n')}
 
 fs.writeFileSync(settingsFile, `${JSON.stringify({
   _note: 'Written by npm run setup. npm start re-runs setup by itself when autoHost is true and this computer\'s network IP changes.',
-  autoHost, host, domain: siteDomain || null, tls: opt('tls') || null, acmeEmail: opt('acme-email') || null, updated_at: new Date().toISOString(),
+  autoHost, host, lanHttps, domain: siteDomain || null, tls: opt('tls') || null, acmeEmail: opt('acme-email') || null, updated_at: new Date().toISOString(),
 }, null, 2)}\n`);
 
 if (newAdmin) {
@@ -501,6 +560,9 @@ if (newAdmin) {
   Change the password after signing in, then delete ADMIN_CREDENTIALS.txt.`);
 }
 if (!tsuEnv.ACOUSTID_KEY && !tsuEnv.AUDD_API_TOKEN) console.log('\nTip: to recognize the music in uploaded videos, put a free AcoustID key (acoustid.org/new-application) in tsunami/server/.env as ACOUSTID_KEY — see README → Music recognition.');
+if (lanTls) console.log(`\n\x1b[1mHTTPS on your network:\x1b[0m Mirai Account (${accountsUrl}), Hikari (${hikariUrl}) and SoraLab (${soralabUrl}) use a certificate from this
+  suite's own authority, so calls, the camera and mic work on every device. The first visit shows a browser warning; to get rid
+  of it, open ${accountsUrl}/certificate on each device and follow the steps there (the plain http:// addresses send you there).`);
 if (autoHost) console.log(`\nUsing this computer's network address \x1b[1m${host}\x1b[0m${host === 'localhost' ? ' (no network found — only this computer can connect; run setup again once it\'s online)' : ', so other devices on your network can sign in. If it changes, npm start updates everything by itself'}.`);
 console.log(`\n\x1b[32m✔ Setup complete.\x1b[0m  Run \x1b[1mnpm start\x1b[0m, then open ${tsunamiUrl}
   Accounts:  ${accountsUrl}/myaccount

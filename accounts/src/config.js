@@ -20,6 +20,11 @@ export const config = {
   emailDomain: process.env.EMAIL_DOMAIN || 'mirai.net',
   dataDir: path.resolve(ROOT, process.env.DATA_DIR || 'data'),
   cookieSecure: process.env.COOKIE_SECURE === 'true',
+  // HTTPS on the home network (set by setup): see lan-https.js.
+  httpsPort: Number(process.env.HTTPS_PORT || 0),
+  tlsCert: process.env.TLS_CERT || '',
+  tlsKey: process.env.TLS_KEY || '',
+  lanCaCert: process.env.LAN_CA_CERT || '',
   trustProxy: process.env.TRUST_PROXY === 'true',
   sessionDays: Number(process.env.SESSION_DAYS || 30),
   allowSignup: process.env.ALLOW_SIGNUP !== 'false',

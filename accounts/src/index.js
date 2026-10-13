@@ -1,4 +1,5 @@
 import express from 'express';
+import { lanHttps } from './lan-https.js';
 import cookieParser from 'cookie-parser';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
@@ -27,6 +28,9 @@ if (config.trustProxy) app.set('trust proxy', true);
 app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(express.json({ limit: '64kb' }));
 app.use(cookieParser());
+const secure = lanHttps({ appName: `${config.brand} Account`, httpsPort: config.httpsPort, cert: config.tlsCert, key: config.tlsKey, ca: config.lanCaCert, publicUrl: config.issuer, host: config.host,
+  skip: /^\/(api|static|jwks\.json|token|userinfo|\.well-known|certificate|u\/)(\/|$)/ });
+secure.routes(app);
 app.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: '1h' }));
 app.get('/favicon.svg', (req, res) => res.sendFile(path.join(ROOT, 'public', 'favicon.svg')));
 
@@ -999,6 +1003,7 @@ app.post('/api/signin', async (req, res) => {
 
 app.use((req, res) => res.status(404).send(cardPage({ title: 'Not found', heading: 'Page not found', sub: `<a href="/myaccount">Go to your account</a>`, body: '' })));
 
+secure.listen(app);
 app.listen(config.port, config.host, () => {
   console.log(`[accounts] ${config.brand} Account server on ${config.issuer} (listening ${config.host}:${config.port})`);
 });
