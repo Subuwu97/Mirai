@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Runs every server of the suite together (npm start), or the dev servers with hot reload (npm run dev).
-// Hikari by Mirai joins in when it's cloned next to this folder (../hikari) or HIKARI_DIR points at it.
+// Hikari by Mirai and SoraLab join in when they're cloned next to this folder (../hikari, ../soralab) or
+// HIKARI_DIR / SORALAB_DIR point at them.
 // When setup picked this computer's network IP automatically, the IP is checked at start and every minute: if it
 // changed (new router, DHCP), setup re-runs quickly (no install/build) and the apps restart on the new address.
 import fs from 'node:fs';
@@ -14,6 +15,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.argv.includes('--dev');
 const hikari = path.resolve(root, process.env.HIKARI_DIR || path.join('..', 'hikari'));
 const hasHikari = fs.existsSync(path.join(hikari, 'server', 'package.json')) && fs.existsSync(path.join(hikari, 'server', '.env'));
+const soralab = path.resolve(root, process.env.SORALAB_DIR || path.join('..', 'soralab'));
+const hasSoralab = fs.existsSync(path.join(soralab, 'server', 'package.json')) && fs.existsSync(path.join(soralab, 'server', '.env'));
 
 const run = (dir, script = dev ? 'dev' : 'start') => `npm --prefix "${dir}" ${script === 'start' ? 'start' : `run ${script}`}`;
 const apps = [
@@ -25,11 +28,13 @@ const apps = [
 ];
 const commands = apps.map(([name, dir, prefixColor]) => ({ name, command: run(path.join(root, dir)), prefixColor }));
 if (hasHikari) commands.push({ name: 'hikari', command: run(path.join(hikari, 'server')), prefixColor: 'white' });
+if (hasSoralab) commands.push({ name: 'soralab', command: run(path.join(soralab, 'server')), prefixColor: 'magentaBright' });
 if (dev) {
   for (const [name, dir] of [['web', 'tsunami/web'], ['mailweb', 'mail/web'], ['cloudweb', 'cloud/web'], ['photosweb', 'photos/web'], ['calweb', 'calendar/web'], ['contactsweb', 'contacts/web']]) {
     commands.push({ name, command: run(path.join(root, dir), 'dev'), prefixColor: 'gray' });
   }
   if (hasHikari) commands.push({ name: 'hikariweb', command: run(path.join(hikari, 'web'), 'dev'), prefixColor: 'gray' });
+  if (hasSoralab) commands.push({ name: 'soralabweb', command: run(path.join(soralab, 'web'), 'dev'), prefixColor: 'gray' });
 }
 
 const settingsFile = path.join(root, 'suite-settings.json');

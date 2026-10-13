@@ -6,7 +6,7 @@ import { pushState, enablePush, disablePush } from './pwa.js';
 
 const APPS = {
   tsunami: ['Tsunami', 'icon-video'], mail: ['Mail', 'icon-mail'], cloud: ['Minami Cloud', 'icon-cloud'], photos: ['Photos', 'icon-photos'],
-  calendar: ['Calendar', 'icon-calendar'], contacts: ['Contacts', 'icon-contacts'], hikari: ['Hikari', 'icon-chat'],
+  calendar: ['Calendar', 'icon-calendar'], contacts: ['Contacts', 'icon-contacts'], hikari: ['Hikari', 'icon-chat'], soralab: ['SoraLab', 'icon-creative'],
 };
 const appLabel = (a) => APPS[a]?.[0] || a;
 const appIcon = (a) => `/brand/${APPS[a]?.[1] || 'app-icon'}.svg`;

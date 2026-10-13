@@ -102,6 +102,14 @@ function upsertUser(claims, refreshToken) {
   return q.user.get(u.id);
 }
 
+/**
+ * The Tsunami user for an account, for requests from other suite apps (SoraLab publishing a video).
+ * Existing users are returned as they are; someone who never opened Tsunami gets an account and channel.
+ */
+export function userForSuite(claims) {
+  return db.prepare('SELECT * FROM users WHERE sub = ?').get(claims.sub) || upsertUser(claims, null);
+}
+
 // Keeps name/picture in step with the accounts server. If the user removed Tsunami
 // under "Connected apps", the refresh fails and every Tsunami session is signed out.
 const syncing = new Set();

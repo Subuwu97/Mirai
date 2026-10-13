@@ -21,6 +21,9 @@ export const APPS = [
 // Hikari by Mirai, when it's installed next to the suite (../hikari) or HIKARI_DIR points at it.
 const hikariServer = path.resolve(root, process.env.HIKARI_DIR || path.join('..', 'hikari'), 'server');
 if (fs.existsSync(path.join(hikariServer, '.env'))) APPS.push({ name: 'hikari', dir: path.relative(root, hikariServer), port: 4700, skip: ['tmp'] });
+// SoraLab by Mirai Creative Suite, likewise (../soralab or SORALAB_DIR).
+const soralabServer = path.resolve(root, process.env.SORALAB_DIR || path.join('..', 'soralab'), 'server');
+if (fs.existsSync(path.join(soralabServer, '.env'))) APPS.push({ name: 'soralab', dir: path.relative(root, soralabServer), port: 4800, skip: ['tmp', 'jobs'] });
 
 export function readEnv(file) {
   const out = {};

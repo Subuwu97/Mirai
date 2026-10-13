@@ -960,6 +960,43 @@ app.post('/api/internal/authenticate', async (req, res) => {
 
 registerNotifications(app, internalClient);
 
+// ---------------------------------------------------------------- sign-in from an app's own login screen
+// Suite apps with their own sign-in page (SoraLab) post the username and password here from the browser, then
+// continue with the normal /authorize redirect, which finds the new session and returns straight to the app.
+// Only the suite's registered apps may call it (CORS by their redirect URIs' origins), and it's JSON-only, so a
+// third-party page can't silently sign someone in.
+function appOrigins() {
+  const out = new Set();
+  for (const c of db.prepare('SELECT redirect_uris FROM clients').all()) {
+    for (const u of clientRedirectUris(c)) { try { out.add(new URL(u).origin); } catch { /* skip */ } }
+  }
+  return out;
+}
+function signinCors(req, res) {
+  const origin = req.get('origin');
+  if (!origin || !appOrigins().has(origin)) return false;
+  res.set('Access-Control-Allow-Origin', origin);
+  res.set('Access-Control-Allow-Credentials', 'true');
+  res.set('Access-Control-Allow-Headers', 'Content-Type');
+  res.set('Access-Control-Allow-Methods', 'POST');
+  res.set('Vary', 'Origin');
+  return true;
+}
+app.options('/api/signin', (req, res) => (signinCors(req, res) ? res.status(204).end() : res.status(403).end()));
+app.post('/api/signin', async (req, res) => {
+  if (!signinCors(req, res) || !req.is('application/json')) return res.status(403).json({ error: 'forbidden' });
+  const user = q.userByName.get(parseIdentifier(req.body?.username));
+  if (!user) return res.status(401).json({ error: 'unknown_user', message: `Couldn't find your ${config.brand} Account.` });
+  const key = `${req.ip}|${user.id}`;
+  if (rateLimited(key)) return res.status(429).json({ error: 'rate_limited', message: 'Too many failed attempts. Try again in 15 minutes.' });
+  const ok = await bcrypt.compare(String(req.body?.password || ''), user.password_hash);
+  if (!ok) return res.status(401).json({ error: 'wrong_password', message: 'Wrong password. Try again.' });
+  clearAttempts(key);
+  // 2-Step Verification happens on the account pages: the app sends the person through the usual sign-in.
+  if (user.two_step && !isTrustedDevice(req, user.id)) return res.json({ two_step: true });
+  finishLogin(req, res, user, '/', { json: true });
+});
+
 app.use((req, res) => res.status(404).send(cardPage({ title: 'Not found', heading: 'Page not found', sub: `<a href="/myaccount">Go to your account</a>`, body: '' })));
 
 app.listen(config.port, config.host, () => {

@@ -7,6 +7,7 @@ import { session, authRouter } from './auth.js';
 import { api } from './api.js';
 import { extras } from './extras.js';
 import { admin } from './admin.js';
+import { internal } from './internal.js';
 import { db } from './db.js';
 import { resumePending } from './media.js';
 import { warmUp } from './hwaccel.js';
@@ -39,6 +40,8 @@ app.use('/media', express.static(MEDIA_DIR, {
   },
 }));
 
+// Other suite apps (SoraLab publishing videos); request bodies are files, streamed straight to disk.
+app.use('/internal', internal);
 app.use(session);
 app.use(authRouter);
 app.use('/api/admin', admin);
