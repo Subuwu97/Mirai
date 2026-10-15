@@ -24,7 +24,8 @@ export const fullName = (u) => [u.first_name, u.last_name].filter(Boolean).join(
 export const emailOf = (u) => `${u.username}@${config.emailDomain}`;
 export const pictureOf = (u) => `${config.issuer}/u/${u.id}/avatar?v=${u.updated_at}`;
 
-// Claims released to apps, filtered by granted scope. First-party apps also learn whether the person is a server admin.
+// Claims released to apps, filtered by granted scope. First-party apps also learn whether the person is a server admin,
+// and their birthday (OIDC `birthdate`, YYYY-MM-DD) when they've added one, so apps like Tsunami can check age.
 export function claimsFor(user, scope, client) {
   const scopes = new Set(String(scope || '').split(/\s+/));
   const c = { sub: user.id };
@@ -42,7 +43,10 @@ export function claimsFor(user, scope, client) {
     c.email = emailOf(user);
     c.email_verified = true;
   }
-  if (client?.first_party && scopes.has('profile')) c.mirai_admin = !!user.is_admin;
+  if (client?.first_party && scopes.has('profile')) {
+    c.mirai_admin = !!user.is_admin;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(user.birthday || '')) c.birthdate = user.birthday;
+  }
   return c;
 }
 

@@ -1,6 +1,6 @@
 // Tsunami's notifications (shown under the bell in every app, and as push notifications on devices that
 // turned them on): new uploads and live streams from subscriptions, comments, replies, hearts, new members,
-// and admin actions on your channel.
+// admin actions on your channel and videos (takedowns, 18+ restrictions), and Tsunami roles given or taken away.
 import { config } from './config.js';
 import { db } from './db.js';
 import { makeNotifier } from '../../../shared/notify.js';
@@ -35,7 +35,7 @@ export function announceVideo(videoId) {
     title: members ? `New members-only video from ${c.name}` : `${c.name} uploaded: ${short(v.title, 90)}`,
     body: members ? v.title : v.is_short ? 'New Short' : '',
     url: `${config.publicUrl}${v.is_short ? `/shorts/${v.id}` : `/watch?v=${v.id}`}`,
-    icon: abs(c.av), image: abs(v.thumb),
+    icon: abs(c.av), image: v.age_restricted ? undefined : abs(v.thumb),
   });
 }
 
@@ -85,4 +85,30 @@ export function channelStatusChanged(channelId, status, reason) {
   notifier.notify(c.owner_sub, status === 'suspended'
     ? { kind: 'channel_suspended', title: `${c.name} was suspended`, body: reason || 'Contact the server admin for details.', url: `${config.publicUrl}/studio` }
     : { kind: 'channel_reinstated', title: `${c.name} was reinstated`, body: 'You can upload and go live again.', url: `${config.publicUrl}/studio` });
+}
+
+const videoOwner = (videoId) => db.prepare('SELECT v.id, v.title, u.sub FROM videos v JOIN channels c ON c.id = v.channel_id JOIN users u ON u.id = c.user_id WHERE v.id = ?').get(videoId);
+
+/** The automatic check age-restricted a video: the creator learns why and that they can ask for a review. */
+export function ageRestricted(videoId, why) {
+  const v = videoOwner(videoId);
+  if (v) notifier.notify(v.sub, { kind: 'age_restricted', title: `"${short(v.title, 60)}" is now age-restricted (18+)`,
+    body: `${why} Only signed-in viewers aged 18 or over can watch it. If this is wrong, ask for a review in Studio.`, url: `${config.publicUrl}/studio/content?edit=${v.id}` });
+}
+
+/** A moderator or admin set or cleared the 18+ restriction. */
+export function ageDecision(videoId, restricted, note) {
+  const v = videoOwner(videoId);
+  if (v) notifier.notify(v.sub, { kind: 'age_decision', title: restricted ? `"${short(v.title, 60)}" was age-restricted (18+) by a moderator` : `The age restriction on "${short(v.title, 60)}" was removed`,
+    body: note || (restricted ? 'Only signed-in viewers aged 18 or over can watch it.' : 'Everyone can watch it again.'), url: `${config.publicUrl}/studio/content?edit=${v.id}` });
+}
+
+const ROLE_NAMES = { admin: 'an admin', moderator: 'a moderator' };
+/** Someone was given a Tsunami role, or lost one. */
+export function roleChanged(userId, role, oldRole, byName) {
+  const to = subOfUser.get(userId)?.sub;
+  if (!to) return;
+  notifier.notify(to, role
+    ? { kind: 'role_granted', title: `You're now ${ROLE_NAMES[role]} on Tsunami`, body: `${byName} gave you this role. The admin panel is in your account menu.`, url: `${config.publicUrl}/admin` }
+    : { kind: 'role_removed', title: `You're no longer ${ROLE_NAMES[oldRole] || 'staff'} on Tsunami`, body: `${byName} removed your role.`, url: `${config.publicUrl}/` });
 }

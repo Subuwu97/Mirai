@@ -57,12 +57,12 @@ const subUpload = multer({
 });
 const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
-const subOut = (v, t) => ({ id: t.id, lang: t.lang, label: t.label, source: t.source, url: `/media/videos/${v.id}/subs/${t.id}.vtt` });
+const subOut = (v, t) => ({ id: t.id, lang: t.lang, label: t.label, source: t.source, default: !!t.is_default, forced: !!t.forced, url: `/media/videos/${v.id}/subs/${t.id}.vtt` });
 
 extras.get('/videos/:id/subtitles', requireUser, (req, res) => {
   const v = getVideo(req.params.id);
   if (!ownsVideo(req, v)) return res.status(404).end();
-  res.json(db.prepare('SELECT * FROM video_subtitles WHERE video_id = ? ORDER BY lang').all(v.id).map((t) => subOut(v, t)));
+  res.json(db.prepare('SELECT * FROM video_subtitles WHERE video_id = ? ORDER BY is_default DESC, lang').all(v.id).map((t) => subOut(v, t)));
 });
 
 extras.post('/videos/:id/subtitles', requireUser, subUpload.single('file'), async (req, res) => {

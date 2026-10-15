@@ -5,8 +5,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, MEDIA_DIR, CATEGORIES } from './config.js';
 import { db, now, newId, newStreamKey } from './db.js';
-import { requireUser, requireActiveChannel } from './auth.js';
-import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath } from './media.js';
+import { requireUser, requireActiveChannel, isStaff, roleOf, ageBlock, refreshProfile } from './auth.js';
+import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath, hasOriginal, probe, extractSubtitles } from './media.js';
+import { makeBlurThumb } from './nsfw.js';
+import { setting } from './settings.js';
 import { queueRecognition, recognitionEnabled } from './music.js';
 import { videoChanged, channelChanged, watchStats } from './stats.js';
 import { announceVideo, commentPosted, commentHearted } from './notify.js';
@@ -22,11 +24,19 @@ const VIDEO_SELECT = `SELECT v.*, c.handle AS ch_handle, c.name AS ch_name, COAL
 // Listed everywhere: ready, public, and not on a channel an admin has suspended.
 export const PUBLIC = `v.status = 'ready' AND v.visibility = 'public' AND v.channel_id NOT IN (SELECT id FROM channels WHERE status = 'suspended')`;
 
-const channelBrief = (r) => ({ id: r.channel_id, handle: r.ch_handle, name: r.ch_name, avatar: r.ch_avatar });
+// Age-restricted (18+) videos are left out of every list for viewers who aren't verified 18+ (signed out, no birthday
+// in Mirai Account, or under 18): Home, Shorts, search, related, subscriptions and channel pages.
+export const listable = (req) => (ageBlock(req.user) ? `${PUBLIC} AND v.age_restricted = 0` : PUBLIC);
+/** Can this viewer watch this age-restricted video? Its owner and staff always can. */
+const ageOk = (req, v) => !v?.age_restricted || !ageBlock(req.user) || isOwner(req, v);
 
-export function card(v) {
+const channelBrief = (r) => ({ id: r.channel_id, handle: r.ch_handle, name: r.ch_name, avatar: r.ch_avatar });
+export const blurThumb = (v) => `/media/videos/${v.id}/thumb-blur.jpg?v=${v.age_at || 0}`;
+
+/** A video in a list. ok = false: the viewer can't watch it if it's age-restricted, so the thumbnail is blurred. */
+export function card(v, ok = true) {
   return {
-    id: v.id, title: v.title, thumb: v.thumb, duration: v.duration, views: v.views,
+    id: v.id, title: v.title, thumb: v.age_restricted && !ok ? blurThumb(v) : v.thumb, duration: v.duration, views: v.views, age_restricted: !!v.age_restricted,
     published_at: v.published_at || v.created_at, is_short: !!v.is_short, was_live: !!v.live_stream_id,
     status: v.status, visibility: v.visibility, members_only: v.visibility === 'members', channel: channelBrief(v),
   };
@@ -56,6 +66,7 @@ const pageOut = (items, p) => ({ items, next: items.length === p.limit ? p.page 
 export const getVideo = (id) => db.prepare(`${VIDEO_SELECT} WHERE v.id = ?`).get(id);
 // Owners manage a video from any of their channels (their own or a brand channel they were given).
 const isOwner = (req, v) => !!(req.user && v && v.ch_user === req.user.id);
+const cardOf = (req) => (v) => card(v, !ageBlock(req.user) || isOwner(req, v));
 
 /** Membership level (tier position) the user has on a channel, or 0. */
 export function memberLevel(userId, channelId) {
@@ -64,11 +75,12 @@ export function memberLevel(userId, channelId) {
 }
 function channelSuspended(channelId) { return db.prepare(`SELECT 1 FROM channels WHERE id = ? AND status = 'suspended'`).get(channelId); }
 
-/** true, false, or 'members' (a members-only video the viewer hasn't joined for). */
+/** true, false, or 'members' (a members-only video the viewer hasn't joined for). Age-restricted videos: false unless verified 18+. */
 function canView(req, v) {
   if (!v) return false;
-  if (isOwner(req, v) || req.user?.is_admin) return true;
+  if (isOwner(req, v) || isStaff(req.user)) return true;
   if (v.status !== 'ready' || v.visibility === 'private' || channelSuspended(v.channel_id)) return false;
+  if (!ageOk(req, v)) return false;
   if (v.visibility === 'members') return memberLevel(req.user?.id, v.channel_id) >= (v.members_tier || 1) ? true : 'members';
   return true;
 }
@@ -95,10 +107,17 @@ api.get('/me', (req, res) => {
   const c = req.channel;
   const mine = db.prepare('SELECT * FROM channels WHERE user_id = ? ORDER BY is_primary DESC, created_at').all(req.user.id);
   res.json({
-    user: { id: req.user.id, name: req.user.name, email: req.user.email, picture: req.user.picture, is_admin: !!req.user.is_admin },
+    user: { id: req.user.id, name: req.user.name, email: req.user.email, picture: req.user.picture, is_admin: !!req.user.is_admin,
+      role: roleOf(req.user), is_staff: isStaff(req.user), age_block: ageBlock(req.user), has_birthday: !!req.user.birthdate },
     channel: c && { id: c.id, handle: c.handle, name: c.name, avatar: c.avatar || (c.is_primary ? req.user.picture : null), status: c.status, status_reason: c.status_reason, is_primary: !!c.is_primary },
     channels: mine.map((x) => ({ id: x.id, handle: x.handle, name: x.name, avatar: x.avatar || (x.is_primary ? req.user.picture : null), is_primary: !!x.is_primary, status: x.status })),
   });
+});
+
+/** After adding a birthday in Mirai Account: sync it now instead of waiting for the next 15-minute sync. */
+api.post('/me/age-check', requireUser, async (req, res) => {
+  const u = await refreshProfile(req.user).catch(() => req.user);
+  res.json({ age_block: ageBlock(u), has_birthday: !!u.birthdate });
 });
 
 // ---------------------------------------------------------------- feeds
@@ -107,13 +126,13 @@ api.get('/feed', (req, res) => {
   const p = paging(req);
   const cat = typeof req.query.category === 'string' && CATEGORIES.includes(req.query.category) ? req.query.category : null;
   const sort = req.query.sort === 'new' ? 'new' : 'trending';
-  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND v.is_short = 0 ${cat ? 'AND v.category = @cat' : ''}
+  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.is_short = 0 ${cat ? 'AND v.category = @cat' : ''}
     ORDER BY v.published_at DESC LIMIT 600`).all({ cat });
   if (sort === 'trending') rows.sort((a, b) => score(b) - score(a));
-  const items = rows.slice(p.offset, p.offset + p.limit).map(card);
+  const items = rows.slice(p.offset, p.offset + p.limit).map(cardOf(req));
   const live = p.page === 0 && !cat ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' ORDER BY s.started_at DESC LIMIT 8`).all().map(liveCard) : [];
   const shorts = p.page === 0 && !cat
-    ? db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND v.is_short = 1 ORDER BY v.published_at DESC LIMIT 60`).all().sort((a, b) => score(b) - score(a)).slice(0, 12).map(card)
+    ? db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.is_short = 1 ORDER BY v.published_at DESC LIMIT 60`).all().sort((a, b) => score(b) - score(a)).slice(0, 12).map(cardOf(req))
     : [];
   res.json({ ...pageOut(items, p), live, shorts });
 });
@@ -125,8 +144,8 @@ api.get('/feed/chips', (req, res) => {
 
 api.get('/feed/subscriptions', requireUser, (req, res) => {
   const p = paging(req);
-  const items = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND v.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)
-    ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(req.user.id, p.limit, p.offset).map(card);
+  const items = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)
+    ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(req.user.id, p.limit, p.offset).map(cardOf(req));
   const live = p.page === 0 ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' AND s.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)`).all(req.user.id).map(liveCard) : [];
   res.json({ ...pageOut(items, p), live });
 });
@@ -134,7 +153,7 @@ api.get('/feed/subscriptions', requireUser, (req, res) => {
 api.get('/shorts', (req, res) => {
   const p = paging(req, 10);
   const seed = Number(req.query.seed) || 1;
-  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND v.is_short = 1 ORDER BY v.published_at DESC LIMIT 500`).all();
+  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.is_short = 1 ORDER BY v.published_at DESC LIMIT 500`).all();
   // stable shuffle weighted by score, so paging doesn't repeat
   const ranked = rows.map((v) => ({ v, k: score(v) * (0.5 + (parseInt(crypto.createHash('md5').update(v.id + seed).digest('hex').slice(0, 6), 16) / 0xffffff)) }))
     .sort((a, b) => b.k - a.k).map((x) => x.v);
@@ -154,22 +173,34 @@ api.get('/search', (req, res) => {
   const terms = qs.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
   const where = terms.map((_, i) => `(lower(v.title) LIKE @t${i} OR lower(v.description) LIKE @t${i} OR lower(c.name) LIKE @t${i} OR lower(c.handle) LIKE @t${i})`).join(' AND ');
   const params = Object.fromEntries(terms.map((t, i) => [`t${i}`, `%${t.replace(/[%_]/g, '')}%`]));
-  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND ${where} LIMIT 300`).all(params);
+  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND ${where} LIMIT 300`).all(params);
   const rel = (v) => terms.reduce((s, t) => s + (v.title.toLowerCase().includes(t) ? 3 : 0) + (v.ch_name.toLowerCase().includes(t) ? 1 : 0), 0) + Math.log10(v.views + 1);
   rows.sort((a, b) => rel(b) - rel(a));
   const channels = p.page === 0 ? db.prepare(`SELECT c.*, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS av FROM channels c JOIN users u ON u.id = c.user_id
     WHERE lower(c.name) LIKE @t0 OR lower(c.handle) LIKE @t0 LIMIT 3`).all(params).map((c) => ({
     id: c.id, handle: c.handle, name: c.name, avatar: c.av, description: c.description, subscribers: subscriberCount(c.id),
-    videos: db.prepare(`SELECT COUNT(*) n FROM videos v WHERE v.channel_id = ? AND ${PUBLIC}`).get(c.id).n,
+    videos: db.prepare(`SELECT COUNT(*) n FROM videos v WHERE v.channel_id = ? AND ${listable(req)}`).get(c.id).n,
     subscribed: !!(req.user && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(req.user.id, c.id)),
   })) : [];
-  res.json({ ...pageOut(rows.slice(p.offset, p.offset + p.limit).map((v) => ({ ...card(v), description: v.description.slice(0, 200) })), p), channels });
+  res.json({ ...pageOut(rows.slice(p.offset, p.offset + p.limit).map((v) => ({ ...cardOf(req)(v), description: v.description.slice(0, 200) })), p), channels });
 });
 
 // ---------------------------------------------------------------- videos
 
+/** "Enhanced bitrate" copies the viewer may pick (never in master.m3u8, so automatic quality ignores them). */
+export const enhancedAllowed = (user) => setting('enhanced_enabled') && (!setting('enhanced_signed_in') || !!user);
+function enhancedOut(req, v) {
+  if (v.status !== 'ready' || !v.enhanced || !enhancedAllowed(req.user)) return [];
+  try { return JSON.parse(v.enhanced).map((p) => ({ height: p, label: `${p}p Enhanced bitrate`, url: `/media/videos/${v.id}/hls/e${p}/index.m3u8` })); } catch { return []; }
+}
+/** The 18+ restriction as the creator and staff see it (viewers only get age_restricted). */
+const ageOut = (v) => ({ restricted: !!v.age_restricted, source: v.age_source, note: v.age_note, at: v.age_at, review: v.age_review,
+  review_note: v.age_review_note, scanned_at: v.nsfw_scanned_at, score: v.nsfw_score });
+const parseJson = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
+
 function videoDetail(req, v) {
   const uid = req.user?.id;
+  const staffView = isOwner(req, v) || isStaff(req.user);
   const rating = uid ? db.prepare('SELECT value FROM video_ratings WHERE user_id = ? AND video_id = ?').get(uid, v.id)?.value || 0 : 0;
   const hist = uid ? db.prepare('SELECT progress FROM history WHERE user_id = ? AND video_id = ?').get(uid, v.id) : null;
   const wl = uid ? db.prepare(`SELECT 1 FROM playlist_items i JOIN playlists p ON p.id = i.playlist_id WHERE p.user_id = ? AND p.kind = 'watch_later' AND i.video_id = ?`).get(uid, v.id) : null;
@@ -178,6 +209,10 @@ function videoDetail(req, v) {
     description: v.description, category: v.category, likes: v.likes, comment_count: v.comment_count,
     width: v.width, height: v.height, progress: v.progress, error: isOwner(req, v) ? v.error : undefined,
     hls: v.status === 'ready' ? `/media/videos/${v.id}/hls/master.m3u8` : null,
+    enhanced: enhancedOut(req, v),
+    embeddable: !v.age_restricted, // age-restricted videos are never embeddable (their media needs a verified session)
+    age: staffView ? ageOut(v) : undefined,
+    picture_subs: staffView ? parseJson(v.picture_subs) : undefined,
     live_stream_id: v.live_stream_id,
     is_owner: isOwner(req, v),
     removed_reason: v.status === 'removed' ? v.removed_reason || 'Removed by an admin' : undefined,
@@ -189,10 +224,10 @@ function videoDetail(req, v) {
       member_level: memberLevel(uid, v.channel_id),
       members: db.prepare('SELECT COUNT(*) n FROM memberships WHERE channel_id = ?').get(v.channel_id).n,
     },
-    subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ? ORDER BY lang').all(v.id)
-      .map((t) => ({ ...t, url: `/media/videos/${v.id}/subs/${t.id}.vtt` })),
+    subtitles: db.prepare('SELECT id, lang, label, source, is_default, forced FROM video_subtitles WHERE video_id = ? ORDER BY is_default DESC, lang').all(v.id)
+      .map(({ is_default: d, forced, ...t }) => ({ ...t, default: !!d, forced: !!forced, url: `/media/videos/${v.id}/subs/${t.id}.vtt` })),
     music: db.prepare('SELECT title, artist, album, year, source, at_seconds FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
-    me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin },
+    me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin, is_staff: isStaff(req.user) },
   };
 }
 
@@ -203,6 +238,11 @@ api.get('/videos/:id', (req, res) => {
     // Members-only: show what it is and how to join, not the video itself.
     return res.status(403).json({ error: 'members_only', video: { ...card(v), description: v.description.slice(0, 300) },
       channel: { ...channelBrief(v), id: v.channel_id }, tier: v.members_tier || 1 });
+  }
+  if (!ok && v && v.age_restricted && v.status === 'ready' && v.visibility !== 'private' && !channelSuspended(v.channel_id)) {
+    // 18+: what it is (blurred thumbnail) and why it can't be watched — signed out, no birthday, or under 18.
+    return res.status(403).json({ error: 'age_restricted', reason: ageBlock(req.user), accountsUrl: config.accountsUrl,
+      video: { ...card(v, false), description: '' }, channel: { ...channelBrief(v), id: v.channel_id } });
   }
   if (!ok) return res.status(404).json({ error: 'not_found' });
   res.json(videoDetail(req, v));
@@ -218,12 +258,12 @@ api.get('/videos/:id/live-stats', (req, res) => {
 api.get('/videos/:id/related', (req, res) => {
   const v = getVideo(req.params.id);
   if (!canView(req, v)) return res.status(404).json({ error: 'not_found' });
-  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${PUBLIC} AND v.id != ? AND v.is_short = 0 ORDER BY v.published_at DESC LIMIT 400`).all(v.id);
+  const rows = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.id != ? AND v.is_short = 0 ORDER BY v.published_at DESC LIMIT 400`).all(v.id);
   const words = new Set(v.title.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
   const rel = (r) => (r.channel_id === v.channel_id ? 3 : 0) + (r.category === v.category ? 2 : 0)
     + r.title.toLowerCase().split(/\W+/).filter((w) => words.has(w)).length * 1.5 + Math.log10(score(r) * 100 + 1);
   rows.sort((a, b) => rel(b) - rel(a));
-  res.json(rows.slice(0, 24).map(card));
+  res.json(rows.slice(0, 24).map(cardOf(req)));
 });
 
 api.post('/videos/:id/view', (req, res) => {
@@ -360,8 +400,44 @@ api.patch('/videos/:id', requireUser, (req, res) => {
         .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4), old?.source || 'manual', old?.at_seconds ?? null);
     });
   }
+  if (b.age_restricted !== undefined) {
+    const err = creatorAge(v, !!b.age_restricted);
+    if (err) return res.status(403).json({ error: 'age_locked', message: err });
+  }
   announceVideo(v.id); // first time it's public (or members-only) and ready
   res.json(videoDetail(req, getVideo(v.id)));
+});
+
+/**
+ * Creators can mark their own video 18+ at any time. They can remove only a restriction they set themselves; one
+ * from the automatic check or a moderator stays until a moderator reviews it (POST /videos/:id/age-review).
+ */
+function creatorAge(v, on) {
+  if (on && !v.age_restricted) {
+    db.prepare(`UPDATE videos SET age_restricted = 1, age_source = 'creator', age_note = 'Marked 18+ by the creator', age_at = ? WHERE id = ?`).run(now(), v.id);
+    makeBlurThumb(v.id);
+  } else if (!on && v.age_restricted) {
+    if (v.age_source !== 'creator') return 'This restriction was set by the automatic check or a moderator. Ask for a review instead.';
+    db.prepare(`UPDATE videos SET age_restricted = 0, age_source = NULL, age_note = NULL, age_at = ? WHERE id = ?`).run(now(), v.id);
+  }
+  return null;
+}
+
+api.post('/videos/:id/age-review', requireUser, (req, res) => {
+  const v = getVideo(req.params.id);
+  if (!isOwner(req, v)) return res.status(404).end();
+  if (!v.age_restricted || v.age_source === 'creator') return res.status(400).json({ error: 'not_restricted', message: 'Only an automatic or moderator restriction needs a review.' });
+  db.prepare(`UPDATE videos SET age_review = 'appeal', age_review_note = ?, age_review_at = ? WHERE id = ?`).run(clean(req.body.note, 1000), now(), v.id);
+  res.json(videoDetail(req, getVideo(v.id)));
+});
+
+/** Studio: look for subtitles inside the original file again (needs the original upload). */
+api.post('/videos/:id/subtitles/recheck', requireUser, async (req, res) => {
+  const v = getVideo(req.params.id);
+  if (!isOwner(req, v)) return res.status(404).end();
+  if (!hasOriginal(v)) return res.status(400).json({ error: 'no_source', message: 'The original upload isn’t kept on this server, so it can’t be checked again.' });
+  try { res.json(await extractSubtitles(v.id, path.join(videoDir(v.id), v.source), await probe(path.join(videoDir(v.id), v.source)))); }
+  catch (e) { res.status(400).json({ error: 'probe_failed', message: e.message }); }
 });
 
 api.delete('/videos/:id', requireUser, (req, res) => {
@@ -401,7 +477,7 @@ function commentOut(req, c, videoOwnerUser, channelId) {
     author: { id: c.user_id, name: c.ch_name || c.u_name, handle: c.ch_handle, avatar: c.ch_avatar || c.u_picture, is_creator: c.user_id === videoOwnerUser,
       member: channelId ? memberBadge(c.user_id, channelId) : null },
     liked: !!(req.user && db.prepare('SELECT 1 FROM comment_likes WHERE user_id = ? AND comment_id = ?').get(req.user.id, c.id)),
-    mine: req.user?.id === c.user_id,
+    mine: req.user?.id === c.user_id, hidden: !!c.hidden,
   };
 }
 const COMMENT_SELECT = `SELECT cm.*, u.name AS u_name, u.picture AS u_picture, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, u.picture) AS ch_avatar
@@ -412,7 +488,9 @@ api.get('/videos/:id/comments', (req, res) => {
   if (!canView(req, v)) return res.status(404).end();
   const p = paging(req, 20);
   const order = req.query.sort === 'new' ? 'cm.pinned DESC, cm.created_at DESC' : 'cm.pinned DESC, (cm.likes * 3 + cm.reply_count * 2 + cm.hearted * 5) DESC, cm.created_at DESC';
-  const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.video_id = ? AND cm.parent_id IS NULL ORDER BY ${order} LIMIT ? OFFSET ?`).all(v.id, p.limit, p.offset);
+  // Comments a moderator hid stay visible to their author and staff only.
+  const hid = isStaff(req.user) ? '' : `AND (cm.hidden = 0 OR cm.user_id = ${Number(req.user?.id) || -1})`;
+  const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.video_id = ? AND cm.parent_id IS NULL ${hid} ORDER BY ${order} LIMIT ? OFFSET ?`).all(v.id, p.limit, p.offset);
   res.json({ ...pageOut(rows.map((c) => commentOut(req, c, v.ch_user, v.channel_id)), p), total: v.comment_count });
 });
 
@@ -420,7 +498,8 @@ api.get('/comments/:id/replies', (req, res) => {
   const parent = db.prepare('SELECT * FROM comments WHERE id = ?').get(req.params.id);
   const v = parent && getVideo(parent.video_id);
   if (!canView(req, v)) return res.status(404).end();
-  const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.parent_id = ? ORDER BY cm.created_at ASC LIMIT 200`).all(parent.id);
+  const hid = isStaff(req.user) ? '' : `AND (cm.hidden = 0 OR cm.user_id = ${Number(req.user?.id) || -1})`;
+  const rows = db.prepare(`${COMMENT_SELECT} WHERE cm.parent_id = ? ${hid} ORDER BY cm.created_at ASC LIMIT 200`).all(parent.id);
   res.json(rows.map((c) => commentOut(req, c, v.ch_user, v.channel_id)));
 });
 
@@ -473,7 +552,7 @@ api.delete('/comments/:id', requireUser, (req, res) => {
   const c = db.prepare('SELECT * FROM comments WHERE id = ?').get(req.params.id);
   if (!c) return res.status(404).end();
   const v = getVideo(c.video_id);
-  if (c.user_id !== req.user.id && !isOwner(req, v) && !req.user.is_admin) return res.status(403).end();
+  if (c.user_id !== req.user.id && !isOwner(req, v) && !isStaff(req.user)) return res.status(403).end();
   const removed = 1 + (c.parent_id ? 0 : c.reply_count);
   db.prepare('DELETE FROM comments WHERE id = ?').run(c.id);
   if (c.parent_id) db.prepare('UPDATE comments SET reply_count = MAX(0, reply_count - 1) WHERE id = ?').run(c.parent_id);
@@ -526,12 +605,12 @@ api.get('/channels/:key/videos', (req, res) => {
   if (c.status === 'suspended') return res.json(pageOut([], p));
   if (tab === 'members') {
     // Members-only videos are listed for everyone (locked for non-members), like YouTube's Membership tab.
-    const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND v.status = 'ready' AND v.visibility = 'members' ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset);
-    return res.json(pageOut(rows.map(card), p));
+    const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND v.status = 'ready' AND v.visibility = 'members' ${ageBlock(req.user) ? 'AND v.age_restricted = 0' : ''} ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset);
+    return res.json(pageOut(rows.map(cardOf(req)), p));
   }
   const filter = tab === 'shorts' ? 'v.is_short = 1' : tab === 'live' ? 'v.live_stream_id IS NOT NULL' : 'v.is_short = 0 AND v.live_stream_id IS NULL';
   const order = { popular: 'v.views DESC', oldest: 'v.published_at ASC' }[req.query.sort] || 'v.published_at DESC';
-  const items = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND ${PUBLIC} AND ${filter} ORDER BY ${order} LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset).map(card);
+  const items = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND ${listable(req)} AND ${filter} ORDER BY ${order} LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset).map(cardOf(req));
   res.json(pageOut(items, p));
 });
 
@@ -597,14 +676,14 @@ api.get('/library/history', requireUser, (req, res) => {
   const rows = db.prepare(`SELECT h.progress AS h_progress, h.watched_at, v2.* FROM history h
     JOIN (${VIDEO_SELECT}) v2 ON v2.id = h.video_id WHERE h.user_id = ? AND v2.status = 'ready' AND (v2.visibility != 'private' OR v2.ch_user = ?)
     ORDER BY h.watched_at DESC LIMIT ? OFFSET ?`).all(req.user.id, req.user.id, p.limit, p.offset);
-  res.json(pageOut(rows.map((r) => ({ ...card(r), watched_at: r.watched_at, resume_at: r.h_progress, description: r.description.slice(0, 160) })), p));
+  res.json(pageOut(rows.map((r) => ({ ...cardOf(req)(r), watched_at: r.watched_at, resume_at: r.h_progress, description: r.description.slice(0, 160) })), p));
 });
 
 api.get('/library/continue', requireUser, (req, res) => {
   const rows = db.prepare(`SELECT h.progress AS h_progress, v2.* FROM history h JOIN (${VIDEO_SELECT}) v2 ON v2.id = h.video_id
     WHERE h.user_id = ? AND v2.status = 'ready' AND v2.is_short = 0 AND h.progress > 10 AND h.progress < v2.duration - 20
     ORDER BY h.watched_at DESC LIMIT 12`).all(req.user.id);
-  res.json(rows.map((r) => ({ ...card(r), resume_at: r.h_progress })));
+  res.json(rows.map((r) => ({ ...cardOf(req)(r), resume_at: r.h_progress })));
 });
 
 api.delete('/library/history', requireUser, (req, res) => {
@@ -683,7 +762,7 @@ api.get('/playlists/:id', (req, res) => {
     ...playlistBrief({ ...p, id: p.id }), count: items.length, thumb: items[0]?.thumb || null,
     owner: { name: ownerChannel?.name || owner.name, handle: ownerChannel?.handle },
     is_owner: req.user?.id === owner.id,
-    items: items.map(card),
+    items: items.map(cardOf(req)),
   });
 });
 
@@ -734,6 +813,7 @@ api.get('/studio/videos', requireUser, (req, res) => {
   const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? ORDER BY v.created_at DESC`).all(req.channel.id);
   res.json(rows.map((v) => ({ ...card(v), description: v.description, category: v.category, likes: v.likes, dislikes: v.dislikes, comment_count: v.comment_count,
     progress: v.progress, error: v.error, created_at: v.created_at, removed_reason: v.removed_reason, members_tier: v.members_tier,
+    age: ageOut(v), picture_subs: parseJson(v.picture_subs), has_original: hasOriginal(v), enhanced: parseJson(v.enhanced) || [],
     music: db.prepare('SELECT title, artist, album, year FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
     subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ?').all(v.id) })));
 });
@@ -778,7 +858,7 @@ api.get('/live/:id', (req, res) => {
   if (!s) return res.status(404).end();
   const uid = req.user?.id;
   const ch = db.prepare('SELECT members_chat, user_id FROM channels WHERE id = ?').get(s.channel_id);
-  res.json({ ...liveCard(s), members_chat: !!ch.members_chat, can_chat: !ch.members_chat || ch.user_id === uid || !!memberLevel(uid, s.channel_id) || !!req.user?.is_admin,
+  res.json({ ...liveCard(s), members_chat: !!ch.members_chat, can_chat: !ch.members_chat || ch.user_id === uid || !!memberLevel(uid, s.channel_id) || isStaff(req.user),
     channel: { ...channelBrief(s), subscribers: subscriberCount(s.channel_id),
     subscribed: !!(uid && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(uid, s.channel_id)) },
   is_owner: !!(req.user && s.ch_user === req.user.id) });
@@ -812,7 +892,7 @@ api.post('/live/:id/chat', requireUser, (req, res) => {
   const text = clean(req.body.text, 200);
   if (!text) return res.status(400).end();
   const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(s.channel_id);
-  if (ch.members_chat && ch.user_id !== req.user.id && !memberLevel(req.user.id, ch.id) && !req.user.is_admin) {
+  if (ch.members_chat && ch.user_id !== req.user.id && !memberLevel(req.user.id, ch.id) && !isStaff(req.user)) {
     return res.status(403).json({ error: 'members_chat', message: 'Members-only chat. Join this channel to chat.' });
   }
   const k = `${s.id}:${req.user.id}`;

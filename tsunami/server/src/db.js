@@ -250,6 +250,57 @@ CREATE TABLE IF NOT EXISTS memberships (
 );
 `);
 
+// ---------------------------------------------------------------- v3: roles, 18+ restriction, enhanced bitrate, embedded subtitles
+
+addColumn('users', 'role', 'TEXT');                                   // Tsunami role: admin | moderator (Mirai Account admins are always admins)
+addColumn('users', 'birthdate', 'TEXT');                              // YYYY-MM-DD from Mirai Account (birthdate claim), for 18+ videos
+addColumn('videos', 'age_restricted', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('videos', 'age_source', 'TEXT');                            // auto | creator | moderator
+addColumn('videos', 'age_note', 'TEXT');                              // why: the scan result, or the moderator's note
+addColumn('videos', 'age_at', 'INTEGER');
+addColumn('videos', 'age_review', 'TEXT');                            // waiting for a moderator: borderline (scan) | appeal (creator asked)
+addColumn('videos', 'age_review_note', 'TEXT');                       // what the creator wrote when asking for a review
+addColumn('videos', 'age_review_at', 'INTEGER');
+addColumn('videos', 'nsfw_score', 'REAL');                            // highest frame score (porn + hentai), 0..1
+addColumn('videos', 'nsfw_scanned_at', 'INTEGER');
+addColumn('videos', 'nsfw_error', 'TEXT');
+addColumn('videos', 'enhanced', 'TEXT');                              // JSON heights with an "Enhanced bitrate" copy, e.g. [1080]
+addColumn('videos', 'picture_subs', 'TEXT');                          // JSON picture-based subtitle streams (PGS, DVD, DVB) that can't be shown
+addColumn('video_subtitles', 'is_default', 'INTEGER NOT NULL DEFAULT 0'); // the file marked it default: picked automatically
+addColumn('video_subtitles', 'forced', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('video_subtitles', 'stream_index', 'INTEGER');              // embedded: which subtitle stream of the original it came from
+addColumn('comments', 'hidden', 'INTEGER NOT NULL DEFAULT 0');        // hidden by a moderator (kept, so it can be restored)
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL                -- JSON
+);
+
+-- Per-frame scores from the 18+ scan (NSFWJS classes, 0..1). at = seconds into the video, -1 = the thumbnail.
+CREATE TABLE IF NOT EXISTS video_nsfw_frames (
+  video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  at       REAL NOT NULL,
+  porn     REAL NOT NULL, hentai REAL NOT NULL, sexy REAL NOT NULL, neutral REAL NOT NULL, drawing REAL NOT NULL,
+  PRIMARY KEY (video_id, at)
+);
+
+-- Who did what in the admin panel: role changes, 18+ decisions, takedowns, hidden comments.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          INTEGER NOT NULL,
+  actor_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  actor_name  TEXT NOT NULL,
+  action      TEXT NOT NULL,         -- role_grant | role_remove | age_restrict | age_clear | video_remove | ...
+  target_type TEXT NOT NULL,         -- user | video | comment | channel
+  target_id   TEXT NOT NULL,
+  target_name TEXT NOT NULL DEFAULT '',
+  detail      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS audit_at ON audit_log(at);
+CREATE INDEX IF NOT EXISTS videos_age_review ON videos(age_review);
+`);
+
 export const now = () => Date.now();
 export const newId = (bytes = 8) => crypto.randomBytes(bytes).toString('base64url'); // 8 bytes -> 11 chars, like YouTube ids
 export const newChannelId = () => 'UC' + crypto.randomBytes(16).toString('base64url');

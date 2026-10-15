@@ -322,7 +322,7 @@ app.get('/.well-known/openid-configuration', (req, res) => {
     scopes_supported: SUPPORTED_SCOPES,
     token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
     code_challenge_methods_supported: ['S256'],
-    claims_supported: ['sub', 'name', 'given_name', 'family_name', 'preferred_username', 'picture', 'email', 'email_verified'],
+    claims_supported: ['sub', 'name', 'given_name', 'family_name', 'preferred_username', 'picture', 'email', 'email_verified', 'birthdate'],
   });
 });
 
@@ -527,7 +527,7 @@ app.all('/userinfo', async (req, res) => {
     if (p.token_use !== 'access') throw new Error('not an access token');
     const user = q.userById.get(p.sub);
     if (!user) throw new Error('no user');
-    res.json(claimsFor(user, p.scope));
+    res.json(claimsFor(user, p.scope, q.client.get(String(p.client_id || ''))));
   } catch {
     res.set('WWW-Authenticate', 'Bearer error="invalid_token"').status(401).json({ error: 'invalid_token' });
   }

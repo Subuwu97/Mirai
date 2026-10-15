@@ -46,9 +46,38 @@ export async function session(req, res, next) {
 export const requireUser = (req, res, next) =>
   req.user ? next() : res.status(401).json({ error: 'login_required', message: 'Sign in to do that.' });
 
-/** Server admins are marked in Mirai Account (node accounts/scripts/admin.js make-admin <name>). */
-export const requireAdmin = (req, res, next) =>
-  (req.user?.is_admin ? next() : res.status(req.user ? 403 : 401).json({ error: 'admin_only', message: 'Only server admins can do that.' }));
+// Roles. Mirai Account admins (mirai_admin claim, `node accounts/scripts/admin.js make-admin`) are the server owners:
+// always Tsunami admins, and can't be demoted from Tsunami. Admins give people the Tsunami roles admin or moderator.
+// Moderators handle reports, the 18+ queue, takedowns, hidden comments and suspensions; admins can do everything.
+const RANK = { moderator: 1, admin: 2, owner: 3 };
+/** 'owner' | 'admin' | 'moderator' | null */
+export const roleOf = (u) => (!u ? null : u.is_admin ? 'owner' : RANK[u.role] ? u.role : null);
+export const hasRole = (u, min) => (RANK[roleOf(u)] || 0) >= RANK[min];
+/** Moderators and up: see everything (removed, private, age-restricted) to review it. */
+export const isStaff = (u) => hasRole(u, 'moderator');
+
+export const requireRole = (min) => (req, res, next) => (hasRole(req.user, min) ? next()
+  : res.status(req.user ? 403 : 401).json({ error: min === 'moderator' ? 'staff_only' : 'admin_only',
+    message: min === 'moderator' ? 'Only moderators and admins can do that.' : 'Only server admins can do that.' }));
+export const requireAdmin = requireRole('admin');
+export const requireModerator = requireRole('moderator');
+
+/** Age in whole years from a YYYY-MM-DD birthday, or null. */
+export function ageOf(birthdate, at = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthdate || '');
+  if (!m) return null;
+  const [y, mo, d] = m.slice(1).map(Number);
+  let age = at.getFullYear() - y;
+  if (at.getMonth() + 1 < mo || (at.getMonth() + 1 === mo && at.getDate() < d)) age--;
+  return age;
+}
+/** Why someone can't watch 18+ videos: 'signed_out' | 'no_birthday' | 'under_18', or null when they're verified 18+. */
+export function ageBlock(u) {
+  if (!u) return 'signed_out';
+  if (isStaff(u)) return null; // reviewing restricted videos is part of the job
+  const age = ageOf(u.birthdate);
+  return age === null ? 'no_birthday' : age < 18 ? 'under_18' : null;
+}
 
 /** Uploading and streaming are blocked while an admin has suspended the channel. */
 export const requireActiveChannel = (req, res, next) =>
@@ -87,12 +116,16 @@ function upsertUser(claims, refreshToken) {
   let u = db.prepare('SELECT * FROM users WHERE sub = ?').get(claims.sub);
   const name = claims.name || claims.preferred_username || 'Tsunami user';
   const admin = claims.mirai_admin ? 1 : 0;
+  // The birthday comes with every sign-in and sync (first-party apps, profile scope); none means they haven't added one.
+  const birthdate = /^\d{4}-\d{2}-\d{2}$/.test(claims.birthdate || '') ? claims.birthdate : null;
   if (u) {
-    db.prepare('UPDATE users SET email = ?, name = ?, picture = ?, refresh_token = COALESCE(?, refresh_token), last_sync = ?, is_admin = ? WHERE id = ?')
-      .run(claims.email || null, name, claims.picture || null, refreshToken || null, t, admin, u.id);
+    // Suite calls (SoraLab) carry no birthday or admin flag, so those keep what the last real sign-in said.
+    const full = 'mirai_admin' in claims;
+    db.prepare('UPDATE users SET email = ?, name = ?, picture = ?, refresh_token = COALESCE(?, refresh_token), last_sync = ?, is_admin = ?, birthdate = ? WHERE id = ?')
+      .run(claims.email || null, name, claims.picture || null, refreshToken || null, t, full ? admin : u.is_admin, full ? birthdate : u.birthdate, u.id);
   } else {
-    const info = db.prepare('INSERT INTO users (sub, email, name, picture, refresh_token, last_sync, is_admin, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(claims.sub, claims.email || null, name, claims.picture || null, refreshToken || null, t, admin, t);
+    const info = db.prepare('INSERT INTO users (sub, email, name, picture, refresh_token, last_sync, is_admin, birthdate, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(claims.sub, claims.email || null, name, claims.picture || null, refreshToken || null, t, admin, birthdate, t);
     u = { id: info.lastInsertRowid };
   }
   if (!q.channelOf.get(u.id)) {
@@ -112,10 +145,18 @@ export function userForSuite(claims) {
 
 // Keeps name/picture in step with the accounts server. If the user removed Tsunami
 // under "Connected apps", the refresh fails and every Tsunami session is signed out.
-const syncing = new Set();
-async function syncProfile(u) {
-  if (!u.refresh_token || syncing.has(u.id)) return;
-  syncing.add(u.id);
+const syncing = new Map(); // user id -> the sync in progress
+function syncProfile(u) {
+  if (!u.refresh_token) return Promise.resolve();
+  if (!syncing.has(u.id)) syncing.set(u.id, doSync(u));
+  return syncing.get(u.id);
+}
+/** Syncs now and returns the updated user (e.g. right after they added a birthday in Mirai Account). */
+export async function refreshProfile(u) {
+  await syncProfile(q.user.get(u.id) || u);
+  return q.user.get(u.id);
+}
+async function doSync(u) {
   try {
     const tok = await tokenRequest({ grant_type: 'refresh_token', refresh_token: u.refresh_token });
     const claims = await verifyIdToken(tok.id_token);
