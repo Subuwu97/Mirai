@@ -66,7 +66,7 @@ node scripts/admin.js reset-password admin       # lost the password: prints a n
 node scripts/admin.js create-admin <username>    # another admin account with a generated password
 ```
 
-Admins get the **Admin panel** in Tsunami (account menu and guide, or `/admin`).
+Admins get the **Admin panel** in Tsunami (account menu and guide, or `/admin`). They're Tsunami's **server owners**: always Tsunami admins, and they can't be demoted from Tsunami. In the panel's **Roles** section they make other people Tsunami **Admins** (everything) or **Moderators** (reports, the 18+ queue, taking videos down and restoring them, hiding comments, suspending channels; no settings, roles or people). Every role change is logged there with who, what and when, and the person gets a notification.
 
 **From other devices on your network:** this works out of the box. Setup uses this computer's network IP (for example `192.168.1.50`), so phones and other computers can open the apps and sign in.
 
@@ -159,8 +159,9 @@ npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
 
 | Area | Features |
 |---|---|
-| Watching | HLS adaptive streaming from 240p up to **2160p 4K** (renditions never upscale; lower the cap with `MAX_RENDITION`), custom player with quality/speed menus and an HD/4K badge, theater mode, keyboard shortcuts (k j l f m t c, 0–9), resume where you left off, autoplay next, timestamp links in descriptions/comments |
-| Subtitles | Upload SRT, WebVTT or ASS per language in Studio or the upload dialog; text subtitle tracks inside MKV/MP4 uploads are added automatically. CC button, a Subtitles/CC menu, the `c` key, and the viewer's choice is remembered |
+| Watching | HLS adaptive streaming from 240p up to **2160p 4K** (renditions never upscale; lower the cap with `MAX_RENDITION`), custom player with quality/speed menus and an HD/4K badge, **Enhanced bitrate** (see below), theater mode, keyboard shortcuts (k j l f m t c, 0–9), resume where you left off, autoplay next, timestamp links in descriptions/comments |
+| Subtitles | Upload SRT, WebVTT or ASS per language in Studio or the upload dialog. Text subtitle tracks inside MKV/MP4 uploads (SRT, ASS/SSA, MP4 text, WebVTT) become captions automatically, named from the track's language and title, with the file's default and forced flags; the default track shows until the viewer picks captions themselves. Picture-based tracks (Blu-ray PGS, DVD, DVB) can't become text without OCR: Studio says the video has them. Creators rename or delete tracks in Studio, and **Check the video file for subtitles again** re-reads the original upload. CC button, a Subtitles/CC menu, the `c` key, and the viewer's choice is remembered |
+| 18+ videos | See *Age-restricted videos* below |
 | Music | Music files (MP3, FLAC, M4A, WAV, OGG…) upload like videos and play over the album art, or over a waveform if the file has none. The **Music** section in the description lists song, artist, album and year. It's filled from the file's tags, and creators can add or edit songs in Studio. There's no audio fingerprinting, so music inside ordinary videos is only listed if the creator adds it |
 | Live counts | Likes, dislikes, views, comment count and subscribers update live on the watch page for everyone watching |
 | Memberships | YouTube-style **Join** button: up to 6 levels per channel with perks, badge colours and a displayed price; member badges ("Wave Rider · 5 months") in comments and live chat; **members-only videos** (by level), a Membership tab on the channel, members-only live chat; Studio → Memberships lists levels and members. **No payments are taken** — joining is free unless you put a payment provider in front of `POST /api/channels/:id/join` |
@@ -171,9 +172,25 @@ npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
 | Library | History (per day, remove/clear), Watch later, Liked videos, playlists (public/unlisted/private, play all, shuffle) |
 | Channels | `/@handle` pages with banner, Home/Videos/Shorts/Live/Playlists tabs, About dialog |
 | Studio | Dashboard stats, drag-and-drop upload with live progress, edit details/thumbnail/visibility (incl. members only), music and subtitles, Memberships, channel customization, Go live; import from Minami Cloud |
-| Admin panel | `/admin` for server admins: **Overview** (users, channels, uploads today, views, open reports, live now, processing queue, storage); **Channels** (search, filter, create brand channels for any user, verify, suspend with a reason, reinstate, transfer, delete); **Videos** (filter by status/visibility/reports, take down with a reason, restore, retry failed processing, delete); **Reports** queue from viewers' *Report* button (dismiss, resolve, take down); **Live** (watch or end any stream); **Users**. Suspended channels disappear from listings, can't upload or stream, and their videos stop playing; taken-down videos stop playing even from saved links |
+| Admin panel | `/admin` for admins and moderators: **Overview** (users, channels, uploads today, views, open reports, live now, processing queue, storage incl. Enhanced bitrate, the 18+ queue); **Reports** queue from viewers' *Report* button (dismiss, resolve, take down); **18+ review** (borderline results and creators' review requests); **Videos** (filter by status/visibility/reports/18+, take down with a reason, restore, age-restrict or clear with a note, retry failed processing, delete); **Comments** (search, hide, restore, delete); **Channels** (search, filter, create brand channels for any user, verify, suspend with a reason, reinstate, transfer, delete); **Live** (watch or end any stream); **Users**; **Roles** (give or remove Admin/Moderator, activity log); **Settings** (18+ detection, Enhanced bitrate, jobs for older videos). Moderators only see Reports, 18+ review, Videos, Comments and Channels (suspend/reinstate), and the server refuses everything else to them. Suspended channels disappear from listings, can't upload or stream, and their videos stop playing; taken-down videos stop playing even from saved links |
 | Live | RTMP ingest from OBS → HLS, live chat (SSE), viewer counts, rolling thumbnails, recordings auto-published as "past live streams" |
 | Look | YouTube-style layout (collapsible guide, overlay drawer on watch), light/dark/device theme, mobile layout |
+
+### Age-restricted videos (18+)
+
+After a video is published, Tsunami checks it for sexual content **on your server**: about one frame every 5 seconds (up to 60) plus the thumbnail, classified with [NSFWJS](https://github.com/infinitered/nsfwjs) (MobileNetV2, MIT licence; the ~2.6 MB model ships inside the npm package, so nothing is downloaded and it works offline). It runs on TensorFlow.js's WebAssembly backend, one frame at a time on low-resolution keyframes from the smallest stored rendition (about 0.1 s a frame), in the background, so it never holds up publishing.
+
+- **Clearly explicit** (by default: at least 2 frames scoring 90% or more) → the video is age-restricted automatically and the creator gets a notification saying why.
+- **Borderline** (a frame at 60% or more) → the moderators' **18+ review** queue.
+- The thresholds, and switching the check off, are in **Admin panel → Settings**. Per-frame scores are kept, and the queue shows the highest-scoring frames.
+- Creators can mark their own video 18+ in Studio and take their own mark off again. They can't remove a restriction from the check or a moderator; they can **Ask for a review** instead. Moderators and admins set or clear the restriction with a note for the creator, and a later check never overrides their decision.
+- Older videos: the server checks videos that were never checked a little after it starts (turn that off in Settings), and Settings has **Check videos not checked yet** and **Check all videos again**.
+
+Who can watch: viewers verified as **18 or over**. Age comes from the birthday in Mirai Account (personal info), which Tsunami receives as the standard `birthdate` claim when people sign in and every 15 minutes. Signed-out viewers see *Sign in to confirm your age*; people with no birthday get a link to add it in Mirai Account, and Tsunami checks again as soon as they come back to the tab; under-18s see *This video is age-restricted*. The server enforces this: the video API, HLS playlists, segments, subtitles and thumbnails are refused (only a blurred thumbnail is served), and restricted videos are left out of Home, Shorts, search, related videos, subscriptions and channel pages for anyone not verified 18+. They're never embeddable: their media needs a signed-in, verified session. The creator and moderators can always see them.
+
+### Enhanced bitrate
+
+Videos that are 1080p or more get an extra **Enhanced bitrate** copy of each of their 1080p, 1440p and 2160p renditions at about twice the usual bitrate, made from the original upload with the same GPU encoder as everything else, after the video is published. Viewers pick **1080p Enhanced bitrate** in the quality menu; it lives in its own playlist (not in `master.m3u8`), so automatic quality never chooses it. In **Admin panel → Settings** you can turn it off, limit it to signed-in viewers, see how much storage it uses (also on the Overview), and **Add enhanced bitrate to existing videos** (videos whose original upload is kept). Settings also has **Check existing videos for subtitles**.
 
 ### Music recognition
 
@@ -272,7 +289,14 @@ Once it's set up, the rest of the suite picks it up:
 - `--domain` adds a `hikari.<domain>` site to the Caddyfile (or use `--hikari-url`).
 - It appears in every app's launcher.
 
-Voice and video go directly between browsers. For callers on other networks, set up a TURN server (see Hikari's README). Use `--hikari-dir` if you cloned it somewhere else.
+Small calls go directly between browsers. Bigger ones (5+ people) move to the media server (SFU) built into Hikari, which needs its ports open on the computer running the suite, **UDP and TCP 40000–40100**:
+
+```
+sudo ufw allow 40000:40100/udp
+sudo ufw allow 40000:40100/tcp
+```
+
+Setup writes `SFU=on`, `RTC_MIN_PORT`/`RTC_MAX_PORT` and `RTC_ANNOUNCED_IP` (this computer's network IP) into `hikari/server/.env`. For callers outside your network, forward those ports on your router and run `npm run setup -- --rtc-ip <your public IP>`; for strict networks, also set up a TURN server (see Hikari's README). `SFU=off` keeps every call peer-to-peer. Use `--hikari-dir` if you cloned it somewhere else.
 
 ## SoraLab by Mirai Creative Suite
 
@@ -307,7 +331,7 @@ Use `--soralab-dir` if you cloned it somewhere else.
 - **App passwords** for mail apps (IMAP/SMTP)
 - My Account: personal info + photo, recovery email, password change, signed-in devices with remote sign-out, **Connected apps** with *Remove access*
 - Apps launcher grid (the 9-dot menu) in the account pages and every app
-- **Server admins** (`is_admin`, managed with `scripts/admin.js`) — first-party apps receive a `mirai_admin` claim
+- **Server admins** (`is_admin`, managed with `scripts/admin.js`) — first-party apps receive a `mirai_admin` claim, and the person's birthday as the standard `birthdate` claim (when they've added one) so apps can check age
 - Standard OpenID Connect: `/authorize` (code + PKCE), `/token` (refresh rotation), `/userinfo`, `/jwks.json` (RS256), `/logout`, `/.well-known/openid-configuration`
 - Removing Tsunami under Connected apps signs you out of Tsunami everywhere within ~15 minutes; name/photo changes sync automatically
 
@@ -428,11 +452,11 @@ The look comes from the Mirai brand sheet (`brand/source/mirai-brand-sheet.png`)
 
 - Use HTTPS (see *HTTPS with your own domain*). With `https://` URLs, setup sets `COOKIE_SECURE=true` and `TRUST_PROXY=true` for you.
 - If you use your own proxy instead of the generated Caddyfile: allow large request bodies on the proxy for uploads (Tsunami and Cloud), allow WebDAV methods (PROPFIND, MKCOL, MOVE, COPY, LOCK, REPORT…) through to Cloud and Calendar, and disable buffering for Tsunami's `/api/live/*/events` and `/api/videos/*/live-stats` (SSE).
-- Tsunami media URLs aren't tied to a sign-in: private, unlisted and members-only videos are hidden from listings and their pages, but someone given a direct segment URL could fetch it. Taken-down videos and suspended channels are blocked at the media URL too.
+- Tsunami media URLs aren't tied to a sign-in: private, unlisted and members-only videos are hidden from listings and their pages, but someone given a direct segment URL could fetch it. Taken-down videos and suspended channels are blocked at the media URL too, and so are age-restricted videos for anyone not signed in and verified 18+ (those responses are marked `private, no-store`, so a shared proxy never caches them).
 
 ## Not built yet
 
 - Mail: POP3, scheduled send, Exchange ActiveSync, server-side Sieve scripts.
 - Accounts: phone-call codes and "tap Yes on your phone" prompts.
-- Tsunami: analytics graphs, auto-generated captions, payments for memberships. Recommendations are deliberately simple.
+- Tsunami: analytics graphs, auto-generated captions, OCR for picture-based subtitles, payments for memberships. Recommendations are deliberately simple. The 18+ check is a small model: it catches clearly explicit imagery, misses some, and occasionally flags art or swimwear, so moderators make the final call.
 - Cloud/Photos: desktop sync client (use WebDAV), office-document editing, server-side face recognition.

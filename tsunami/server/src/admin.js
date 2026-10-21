@@ -281,14 +281,14 @@ admin.delete('/videos/:id', requireAdmin, (req, res) => {
 // ---------------------------------------------------------------- 18+ restriction
 
 /** Set or clear the 18+ restriction with a note: { restricted, note }. Ends any pending review; later scans keep it. */
-admin.post('/videos/:id/age', (req, res) => {
+admin.post('/videos/:id/age', async (req, res) => {
   const v = getAdminVideo(req.params.id);
   if (!v) return res.status(404).end();
   const on = !!req.body.restricted;
   const note = clean(req.body.note, 500);
+  if (on) await makeBlurThumb(v.id); // before the restriction, so viewers who can't watch always get a thumbnail
   db.prepare(`UPDATE videos SET age_restricted = ?, age_source = 'moderator', age_note = ?, age_at = ?, age_review = NULL, age_review_note = NULL WHERE id = ?`)
     .run(on ? 1 : 0, note || (on ? 'Age-restricted by a moderator' : 'Reviewed by a moderator: suitable for everyone'), now(), v.id);
-  if (on) makeBlurThumb(v.id);
   if (on !== !!v.age_restricted) ageDecision(v.id, on, note);
   audit(req, on ? 'age_restrict' : 'age_clear', 'video', v.id, v.title, note || (v.age_review ? `review: ${v.age_review}` : ''));
   res.json(videoRow(getAdminVideo(v.id)));
@@ -300,7 +300,7 @@ admin.post('/videos/:id/age/dismiss', (req, res) => {
   if (!v || !v.age_review) return res.status(404).end();
   // Marked as a moderator's decision, so later scans don't send it back to the queue or restrict it.
   db.prepare(`UPDATE videos SET age_review = NULL, age_review_note = NULL, age_source = 'moderator', age_at = ? WHERE id = ?`).run(now(), v.id);
-  if (v.age_review === 'appeal') ageDecision(v.id, true, clean(req.body.note, 500) || 'A moderator reviewed it and the age restriction stays.');
+  if (v.age_review === 'appeal' && v.age_restricted) ageDecision(v.id, true, clean(req.body.note, 500), true);
   audit(req, v.age_restricted ? 'age_keep' : 'age_ok', 'video', v.id, v.title, clean(req.body.note, 500) || `review: ${v.age_review}`);
   res.json(videoRow(getAdminVideo(v.id)));
 });

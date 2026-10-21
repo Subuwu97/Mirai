@@ -96,10 +96,11 @@ export function ageRestricted(videoId, why) {
     body: `${why} Only signed-in viewers aged 18 or over can watch it. If this is wrong, ask for a review in Studio.`, url: `${config.publicUrl}/studio/content?edit=${v.id}` });
 }
 
-/** A moderator or admin set or cleared the 18+ restriction. */
-export function ageDecision(videoId, restricted, note) {
+/** A moderator or admin set or cleared the 18+ restriction, or (kept) looked at the creator's review request and left it. */
+export function ageDecision(videoId, restricted, note, kept = false) {
   const v = videoOwner(videoId);
-  if (v) notifier.notify(v.sub, { kind: 'age_decision', title: restricted ? `"${short(v.title, 60)}" was age-restricted (18+) by a moderator` : `The age restriction on "${short(v.title, 60)}" was removed`,
+  const t = short(v?.title || '', 60);
+  if (v) notifier.notify(v.sub, { kind: 'age_decision', title: kept ? `A moderator reviewed "${t}": the age restriction stays` : restricted ? `"${t}" was age-restricted (18+) by a moderator` : `The age restriction on "${t}" was removed`,
     body: note || (restricted ? 'Only signed-in viewers aged 18 or over can watch it.' : 'Everyone can watch it again.'), url: `${config.publicUrl}/studio/content?edit=${v.id}` });
 }
 

@@ -378,7 +378,7 @@ api.get('/videos/:id/status', requireUser, (req, res) => {
   res.json({ status: v.status, progress: v.progress, error: v.error, thumb: v.thumb, title: v.title, category: v.category, queue: queueState() });
 });
 
-api.patch('/videos/:id', requireUser, (req, res) => {
+api.patch('/videos/:id', requireUser, async (req, res) => {
   const v = getVideo(req.params.id);
   if (!isOwner(req, v)) return res.status(404).end();
   const b = req.body;
@@ -401,7 +401,7 @@ api.patch('/videos/:id', requireUser, (req, res) => {
     });
   }
   if (b.age_restricted !== undefined) {
-    const err = creatorAge(v, !!b.age_restricted);
+    const err = await creatorAge(v, !!b.age_restricted);
     if (err) return res.status(403).json({ error: 'age_locked', message: err });
   }
   announceVideo(v.id); // first time it's public (or members-only) and ready
@@ -412,10 +412,10 @@ api.patch('/videos/:id', requireUser, (req, res) => {
  * Creators can mark their own video 18+ at any time. They can remove only a restriction they set themselves; one
  * from the automatic check or a moderator stays until a moderator reviews it (POST /videos/:id/age-review).
  */
-function creatorAge(v, on) {
+async function creatorAge(v, on) {
   if (on && !v.age_restricted) {
+    await makeBlurThumb(v.id); // before the restriction, so the blurred thumbnail is there for viewers who can't watch
     db.prepare(`UPDATE videos SET age_restricted = 1, age_source = 'creator', age_note = 'Marked 18+ by the creator', age_at = ? WHERE id = ?`).run(now(), v.id);
-    makeBlurThumb(v.id);
   } else if (!on && v.age_restricted) {
     if (v.age_source !== 'creator') return 'This restriction was set by the automatic check or a moderator. Ask for a review instead.';
     db.prepare(`UPDATE videos SET age_restricted = 0, age_source = NULL, age_note = NULL, age_at = ? WHERE id = ?`).run(now(), v.id);

@@ -108,10 +108,23 @@ export default function Player({ src, poster, subtitles = [], enhanced = [], aut
 
   useEffect(() => { const v = video.current; if (v) { v.volume = volume; v.muted = muted; } localStorage.setItem('tsu-vol', volume); localStorage.setItem('tsu-muted', muted ? '1' : '0'); }, [volume, muted]);
   useEffect(() => { if (video.current) video.current.playbackRate = speed; }, [speed]);
+  // Exactly the chosen track shows. Chrome turns tracks on by itself while a source loads (and when tracks are
+  // added), so the choice is applied again whenever the track list changes or the video's metadata arrives.
   useEffect(() => {
-    const tt = video.current?.textTracks;
-    if (!tt) return;
-    for (let i = 0; i < tt.length; i++) tt[i].mode = ccTrack && tt[i].id === `sub-${ccTrack.id}` ? 'showing' : 'disabled';
+    const v = video.current;
+    const tt = v?.textTracks;
+    if (!tt) return undefined;
+    const apply = () => {
+      for (let i = 0; i < tt.length; i++) {
+        const want = ccTrack && tt[i].id === `sub-${ccTrack.id}` ? 'showing' : 'disabled';
+        if (tt[i].mode !== want) tt[i].mode = want;
+      }
+    };
+    apply();
+    tt.addEventListener('change', apply);
+    tt.addEventListener('addtrack', apply);
+    v.addEventListener('loadedmetadata', apply);
+    return () => { tt.removeEventListener('change', apply); tt.removeEventListener('addtrack', apply); v.removeEventListener('loadedmetadata', apply); };
   }, [ccTrack, subtitles]);
   const toggleCc = useCallback(() => {
     if (!subtitles.length) return;

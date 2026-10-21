@@ -75,9 +75,8 @@ const iso2 = { eng: 'en', jpn: 'ja', spa: 'es', fre: 'fr', fra: 'fr', ger: 'de',
  */
 export async function extractSubtitles(videoId, srcFile, meta) {
   const old = db.prepare(`SELECT * FROM video_subtitles WHERE video_id = ? AND source = 'embedded'`).all(videoId);
-  for (const t of old) fs.rmSync(subtitlePath(videoId, t.id), { force: true });
-  db.prepare(`DELETE FROM video_subtitles WHERE video_id = ? AND source = 'embedded'`).run(videoId);
-  const added = [];
+  // Extract everything first, then swap the rows in one go, so viewers never see the tracks missing.
+  const rows = [];
   for (const st of meta.subtitles) {
     const id = crypto.randomBytes(6).toString('base64url');
     try {
@@ -86,11 +85,16 @@ export async function extractSubtitles(videoId, srcFile, meta) {
       const lang = iso2[st.lang] || (st.lang === 'und' ? 'und' : st.lang);
       const name = st.title || (lang === 'und' ? `Subtitles ${st.i + 1}` : languageName(lang));
       const renamed = old.find((t) => t.stream_index === st.n)?.label; // a name the creator gave it survives a re-check
-      db.prepare(`INSERT INTO video_subtitles (id, video_id, lang, label, source, is_default, forced, stream_index, created_at) VALUES (?,?,?,?, 'embedded', ?,?,?,?)`)
-        .run(id, videoId, lang, (renamed || (st.forced && !st.title ? `${name} (forced)` : name)).slice(0, 60), st.default ? 1 : 0, st.forced ? 1 : 0, st.n, now());
-      added.push(id);
+      rows.push([id, videoId, lang, (renamed || (st.forced && !st.title ? `${name} (forced)` : name)).slice(0, 60), st.default ? 1 : 0, st.forced ? 1 : 0, st.n, now()]);
     } catch (e) { console.warn(`[transcode] ${videoId}: subtitle track ${st.n} skipped (${e.message})`); }
   }
+  db.transaction(() => {
+    db.prepare(`DELETE FROM video_subtitles WHERE video_id = ? AND source = 'embedded'`).run(videoId);
+    const ins = db.prepare(`INSERT INTO video_subtitles (id, video_id, lang, label, source, is_default, forced, stream_index, created_at) VALUES (?,?,?,?, 'embedded', ?,?,?,?)`);
+    for (const r of rows) ins.run(...r);
+  })();
+  for (const t of old) fs.rmSync(subtitlePath(videoId, t.id), { force: true });
+  const added = rows.map((r) => r[0]);
   const pics = (meta.pictureSubs || []).map((x) => ({ codec: x.codec, lang: iso2[x.lang] || x.lang, title: x.title, forced: x.forced }));
   db.prepare('UPDATE videos SET picture_subs = ? WHERE id = ?').run(pics.length ? JSON.stringify(pics) : null, videoId);
   return { text: added.length, picture: pics.length };
@@ -240,9 +244,8 @@ async function enhance(video) {
   const dir = videoDir(video.id);
   const src = path.join(dir, video.source);
   const meta = await probe(src);
-  if (!meta.hasVideo) return; // music: a still picture gains nothing
-  const rs = enhancedFor(meta.width, meta.height);
-  if (!rs.length) return;
+  const rs = meta.hasVideo ? enhancedFor(meta.width, meta.height) : []; // music: a still picture gains nothing
+  if (!rs.length) { db.prepare(`UPDATE videos SET enhanced = '[]' WHERE id = ?`).run(video.id); return; } // done: nothing to make
   const out = path.join(dir, 'hls');
   const names = rs.map((r) => `e${r.p}`);
   await encodeWithFallback(video.id, (p) => {
@@ -257,7 +260,7 @@ let enhancedSize = { at: 0, bytes: 0, videos: 0 };
 export function enhancedStorage() {
   if (Date.now() - enhancedSize.at < 60e3) return enhancedSize;
   let bytes = 0;
-  const rows = db.prepare('SELECT id FROM videos WHERE enhanced IS NOT NULL').all();
+  const rows = db.prepare(`SELECT id FROM videos WHERE enhanced IS NOT NULL AND enhanced != '[]'`).all();
   for (const r of rows) {
     const hls = path.join(videoDir(r.id), 'hls');
     let dirs = [];

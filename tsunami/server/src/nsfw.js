@@ -123,19 +123,18 @@ export async function scan(videoId, { force = false } = {}) {
   const hits = results.filter((r) => frameScore(r) >= auto).length;
   const needed = Math.min(setting('nsfw_auto_frames'), results.length);
   const verdict = results.length && hits >= needed ? 'restricted' : score >= setting('nsfw_review') ? 'review' : 'ok';
-  db.prepare('UPDATE videos SET nsfw_score = ?, nsfw_scanned_at = ?, nsfw_error = NULL WHERE id = ?').run(score, now(), videoId);
-
   const cur = db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId);
   const decided = cur.age_source === 'moderator'; // a moderator already looked: their call stands
   if (verdict === 'restricted' && !cur.age_restricted && !decided) {
     const why = `The automatic check found sexual content in ${hits} of ${results.length} sampled frames (highest score ${Math.round(score * 100)}%).`;
+    await makeBlurThumb(videoId); // first, so viewers who can't watch never get a missing thumbnail
     db.prepare(`UPDATE videos SET age_restricted = 1, age_source = 'auto', age_note = ?, age_at = ?, age_review = NULL WHERE id = ?`).run(why, now(), videoId);
-    await makeBlurThumb(videoId);
     ageRestricted(videoId, why);
   } else if (verdict === 'review' && !cur.age_restricted && !decided && !cur.age_review) {
     db.prepare(`UPDATE videos SET age_review = 'borderline', age_review_at = ? WHERE id = ?`).run(now(), videoId);
   }
   if (cur.age_restricted) await makeBlurThumb(videoId); // e.g. a new thumbnail on a restricted video
+  db.prepare('UPDATE videos SET nsfw_score = ?, nsfw_scanned_at = ?, nsfw_error = NULL WHERE id = ?').run(score, now(), videoId); // last: "checked" means fully applied
   return { frames: results.length, score, hits, verdict };
 }
 
