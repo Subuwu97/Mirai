@@ -80,6 +80,9 @@ function Comment({ c, video, onDelete, onSeek, onReplyAdded, onUpdate }) {
   const [replies, setReplies] = useState(null);
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [hidden, setHidden] = useState(!!c.hidden);
+  // Moderators hide a comment (only its author and staff still see it) or bring it back.
+  const moderate = async () => { await api.post(`/admin/comments/${c.id}`, { action: hidden ? 'restore' : 'hide' }); setHidden(!hidden); };
   const long = c.text.length > 300 || c.text.split('\n').length > 5;
 
   const like = requireLogin(async () => {
@@ -107,6 +110,7 @@ function Comment({ c, video, onDelete, onSeek, onReplyAdded, onUpdate }) {
           <Link to={c.author.handle ? `/@${c.author.handle}` : '#'} className={`font-medium ${c.author.is_creator ? 'bg-chip-hover rounded-full px-2' : ''}`}>@{c.author.handle || c.author.name}</Link>
           <MemberBadge m={c.author.member} />
           <span className="text-fg2 text-xs ml-1">{timeAgo(c.created_at)}{c.edited ? ' (edited)' : ''}</span>
+          {hidden && <span className="ml-1 rounded-full bg-red-500/15 text-red-600 dark:text-red-400 text-[10px] px-1.5" title="Only the author and moderators can see it">Hidden by a moderator</span>}
         </div>
         {editing ? (
           <div className="mt-2"><CommentBox initial={c.text} autoFocus submitLabel="Save" onCancel={() => setEditing(false)} onSubmit={(text) => patch({ text })} /></div>
@@ -122,12 +126,13 @@ function Comment({ c, video, onDelete, onSeek, onReplyAdded, onUpdate }) {
           {c.hearted && <span className="relative mx-1" title={`♥ by ${video.channel.name}`}><Avatar src={video.channel.avatar} name={video.channel.name} size={18} /><Icon name="heart" size={12} className="absolute -right-1.5 -bottom-1 text-red-500" /></span>}
           <button type="button" onClick={requireLogin(() => setReplying(true))} className="h-8 px-3 rounded-full hover:bg-hover text-xs font-medium">Reply</button>
           <div className="flex-1" />
-          {(c.mine || video.is_owner || video.me?.is_admin) && (
+          {(c.mine || video.is_owner || video.me?.is_staff) && (
             <Menu width={200} trigger={({ toggle }) => <IconButton icon="more" label="Actions" size={32} iconSize={20} onClick={toggle} />}
               items={[
                 video.is_owner && !c.parent_id && { label: c.pinned ? 'Unpin' : 'Pin', icon: 'pin', onClick: () => patch({ pinned: !c.pinned }) },
                 video.is_owner && { label: c.hearted ? 'Remove heart' : 'Heart', icon: 'heart', onClick: () => patch({ hearted: !c.hearted }) },
                 c.mine && { label: 'Edit', icon: 'edit', onClick: () => setEditing(true) },
+                video.me?.is_staff && { label: hidden ? 'Show again' : 'Hide (moderator)', icon: hidden ? 'eye' : 'eyeOff', onClick: moderate },
                 { label: 'Delete', icon: 'trash', onClick: async () => { await api.del(`/comments/${c.id}`); onDelete(c); } },
               ]} />
           )}

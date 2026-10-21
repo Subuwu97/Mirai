@@ -88,7 +88,7 @@ export default function GlobalPlayer({ rootRef }) {
 
   return (
     <div style={style} className={inPage ? 'z-20' : 'fixed z-[45] right-3 bottom-3 w-[min(400px,calc(100vw-24px))] rounded-xl overflow-hidden bg-menu shadow-[0_8px_32px_rgba(0,0,0,.45)] tsu-mini-in'}>
-      <Player key={video.id} src={video.hls} poster={video.thumb} subtitles={video.subtitles} startAt={startAt}
+      <Player key={video.id} src={video.hls} poster={video.thumb} subtitles={video.subtitles} enhanced={video.enhanced} startAt={startAt}
         onVideo={registerVideo} onProgress={onProgress} onPlay={onPlay} onEnded={onEnded} onNext={onNext}
         theater={theater} onTheater={inPage ? handlers.onTheater : undefined}
         mini={!inPage} onExpand={expand} onClose={close}

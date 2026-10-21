@@ -105,7 +105,7 @@ function AccountMenu() {
               <hr className="border-line my-1" />
               {row('studio', 'Tsunami Studio', () => go('/studio'))}
               {row('upload', 'Upload video', () => { setOpen(false); setUploadOpen(true); })}
-              {me.user.is_admin && row('shield', 'Admin panel', () => go('/admin'))}
+              {me.user.is_staff && row('shield', me.user.role === 'moderator' ? 'Moderation' : 'Admin panel', () => go('/admin'))}
               <hr className="border-line my-1" />
               {row('theme', `Appearance: ${{ system: 'Device theme', dark: 'Dark', light: 'Light' }[theme]}`, () => setThemeView(true), <Icon name="chevronRight" />)}
               <div className="px-4 pt-2 text-[11px] text-fg2">Signed in as {me.user.email}</div>

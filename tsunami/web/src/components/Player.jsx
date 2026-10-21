@@ -9,10 +9,12 @@ const qualityLabel = (h) => `${h}p${h >= 2160 ? ' 4K' : h >= 1440 ? ' HD' : h >=
 /**
  * HLS video player with YouTube-style controls and keyboard shortcuts
  * (k/space play, j/l ±10s, ←/→ ±5s, f fullscreen, m mute, t theater, c captions, 0–9 seek).
- * subtitles: [{ id, lang, label, url }] (WebVTT).
+ * subtitles: [{ id, lang, label, url, default }] (WebVTT); the default track shows until the viewer picks captions themselves.
+ * enhanced: [{ height, label, url }] "Enhanced bitrate" playlists. They aren't in the master playlist, so Auto (hls.js ABR)
+ * never picks them; choosing one in the quality menu switches to that playlist at the same spot.
  * mini: compact controls for the corner mini player (onExpand / onClose). onVideo receives the <video> element.
  */
-export default function Player({ src, poster, subtitles = [], autoPlay = true, startAt = 0, live = false, onProgress, onEnded, onPlay, onNext, theater, onTheater, mini = false, onExpand, onClose, onVideo, className = '' }) {
+export default function Player({ src, poster, subtitles = [], enhanced = [], autoPlay = true, startAt = 0, live = false, onProgress, onEnded, onPlay, onNext, theater, onTheater, mini = false, onExpand, onClose, onVideo, className = '' }) {
   const wrap = useRef(null);
   const video = useRef(null);
   const hlsRef = useRef(null);
@@ -28,9 +30,17 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
   const [autoLevel, setAutoLevel] = useState(-1);
   const [speed, setSpeed] = useState(1);
   const [menu, setMenu] = useState(null); // null | 'main' | 'quality' | 'speed' | 'subs'
-  // Captions: remembered on/off and language, like YouTube.
-  const [ccLang, setCcLang] = useState(() => { try { return localStorage.getItem('tsu-cc') || ''; } catch { return ''; } });
-  const ccTrack = subtitles.find((t) => t.lang === ccLang) || (ccLang ? subtitles.find((t) => t.lang.split('-')[0] === ccLang.split('-')[0]) : null);
+  // Enhanced bitrate: the height picked (null = the normal playlist), and where to carry on after switching.
+  const [premium, setPremium] = useState(null);
+  const resume = useRef(null); // { t, play, level }
+  const premiumTrack = enhanced.find((e) => e.height === premium);
+  const activeSrc = premiumTrack ? premiumTrack.url : src;
+  // Captions: remembered on/off and language, like YouTube. Until the viewer chooses (null), the video's default track shows.
+  const [ccPref, setCcPref] = useState(() => { try { return localStorage.getItem('tsu-cc'); } catch { return null; } });
+  const defaultTrack = subtitles.find((t) => t.default) || subtitles.find((t) => t.forced) || null;
+  const ccTrack = ccPref === null ? defaultTrack
+    : subtitles.find((t) => t.lang === ccPref) || (ccPref ? subtitles.find((t) => t.lang.split('-')[0] === ccPref.split('-')[0]) : null);
+  const setCcLang = useCallback((lang) => { setCcPref(lang); try { localStorage.setItem('tsu-cc', lang); } catch { /* ignore */ } }, []);
   const [showUi, setShowUi] = useState(true);
   const [fs, setFs] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -59,19 +69,27 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
   // ---- source
   useEffect(() => {
     const v = video.current;
-    if (!v || !src) return;
-    setError(null); setLevels([]); setLevel(-1);
+    if (!v || !activeSrc) return;
+    const r = resume.current;
+    resume.current = null;
+    const isPremium = activeSrc !== src;
+    setError(null);
+    if (!isPremium) { setLevels([]); setLevel(r?.level ?? -1); }
     let started = false;
-    const seekStart = () => { if (!started && startAt > 0 && !live) { v.currentTime = startAt; } started = true; };
+    const at = r ? r.t : startAt;
+    const seekStart = () => { if (!started && at > 0 && !live) { v.currentTime = at; } started = true; };
+    const go = autoPlay || r?.play;
     if (Hls.isSupported()) {
-      const hls = new Hls(live ? { lowLatencyMode: true, liveSyncDurationCount: 3 } : { capLevelToPlayerSize: true, startLevel: -1 });
+      const hls = new Hls(live ? { lowLatencyMode: true, liveSyncDurationCount: 3 } : { capLevelToPlayerSize: !isPremium, startLevel: r?.level ?? -1, startPosition: at > 0 ? at : -1 });
       hlsRef.current = hls;
-      hls.loadSource(src);
+      hls.loadSource(activeSrc);
       hls.attachMedia(v);
       hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => {
-        setLevels(d.levels.map((l, i) => ({ i, h: Math.min(l.height, l.width) })).sort((a, b) => b.h - a.h));
+        // The menu always lists the normal ladder; an enhanced playlist has just its one level.
+        if (!isPremium) setLevels(d.levels.map((l, i) => ({ i, h: Math.min(l.height, l.width) })).sort((a, b) => b.h - a.h));
+        if (!isPremium && r?.level >= 0) hls.currentLevel = r.level;
         seekStart();
-        if (autoPlay) v.play().catch(() => { v.muted = true; setMuted(true); v.play().catch(() => {}); });
+        if (go) v.play().catch(() => { v.muted = true; setMuted(true); v.play().catch(() => {}); });
       });
       hls.on(Hls.Events.LEVEL_SWITCHED, (_, d) => setAutoLevel(d.level));
       hls.on(Hls.Events.ERROR, (_, d) => {
@@ -82,24 +100,23 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
       });
       return () => { hls.destroy(); hlsRef.current = null; };
     }
-    v.src = src; // Safari / iOS native HLS
-    const onMeta = () => { seekStart(); if (autoPlay) v.play().catch(() => {}); };
+    v.src = activeSrc; // Safari / iOS native HLS
+    const onMeta = () => { seekStart(); if (go) v.play().catch(() => {}); };
     v.addEventListener('loadedmetadata', onMeta, { once: true });
     return () => v.removeEventListener('loadedmetadata', onMeta);
-  }, [src, live]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeSrc, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { const v = video.current; if (v) { v.volume = volume; v.muted = muted; } localStorage.setItem('tsu-vol', volume); localStorage.setItem('tsu-muted', muted ? '1' : '0'); }, [volume, muted]);
   useEffect(() => { if (video.current) video.current.playbackRate = speed; }, [speed]);
   useEffect(() => {
-    try { localStorage.setItem('tsu-cc', ccLang); } catch { /* ignore */ }
     const tt = video.current?.textTracks;
     if (!tt) return;
     for (let i = 0; i < tt.length; i++) tt[i].mode = ccTrack && tt[i].id === `sub-${ccTrack.id}` ? 'showing' : 'disabled';
-  }, [ccLang, ccTrack, subtitles]);
+  }, [ccTrack, subtitles]);
   const toggleCc = useCallback(() => {
     if (!subtitles.length) return;
-    setCcLang((l) => (ccTrack ? '' : (l || subtitles.find((t) => t.lang.startsWith(navigator.language.split('-')[0]))?.lang || subtitles[0].lang)));
-  }, [subtitles, ccTrack]);
+    setCcLang(ccTrack ? '' : (ccPref || defaultTrack?.lang || subtitles.find((t) => t.lang.startsWith(navigator.language.split('-')[0]))?.lang || subtitles[0].lang));
+  }, [subtitles, ccTrack, ccPref, defaultTrack, setCcLang]);
 
   // ---- progress reporting (every 10s and on pause)
   const lastReport = useRef(0);
@@ -168,8 +185,20 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
   }, [toggle, seekBy, toggleFs, onTheater, onNext, poke, live, toggleCc, mini, onExpand, onClose]);
 
   const pct = dur ? (time / dur) * 100 : 0;
-  const setLevelTo = (i) => { setLevel(i); if (hlsRef.current) hlsRef.current.currentLevel = i; setMenu(null); };
-  const curH = levels.find((l) => l.i === (level === -1 ? autoLevel : level))?.h;
+  // Switching to or from an enhanced playlist reloads the player where it was; normal levels switch in place.
+  const reloadAt = (patch) => { const v = video.current; resume.current = { t: v?.currentTime || 0, play: v ? !v.paused : true, ...patch }; };
+  const setLevelTo = (i) => {
+    if (premium) { reloadAt({ level: i }); setPremium(null); setLevel(i); }
+    else { setLevel(i); if (hlsRef.current) hlsRef.current.currentLevel = i; }
+    setMenu(null);
+  };
+  const setPremiumTo = (h) => { if (h !== premium) { reloadAt({}); setPremium(h); } setMenu(null); };
+  const curH = premium || levels.find((l) => l.i === (level === -1 ? autoLevel : level))?.h;
+  const qualityName = premiumTrack ? premiumTrack.label : level === -1 ? `Auto${curH ? ` (${curH}p${curH >= 2160 ? ' 4K' : ''})` : ''}` : `${curH}p${curH >= 2160 ? ' 4K' : ''}`;
+  const qualityItems = [...levels.flatMap((l) => [
+    ...enhanced.filter((e) => e.height === l.h).map((e) => ({ key: `e${e.height}`, label: e.label, on: premium === e.height, pick: () => setPremiumTo(e.height), premium: true })),
+    { key: l.i, label: qualityLabel(l.h), on: !premium && level === l.i, pick: () => setLevelTo(l.i) },
+  ]), { key: 'auto', label: 'Auto', on: !premium && level === -1, pick: () => setLevelTo(-1) }];
 
   const scrubAt = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -188,7 +217,7 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
         onProgress={(e) => { const b = e.currentTarget.buffered; if (b.length) setBuffered(b.end(b.length - 1)); }}
         onWaiting={() => setWaiting(true)} onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)}
         onEnded={() => { report(true); onEnded?.(); }}>
-        {subtitles.map((t) => <track key={t.id} id={`sub-${t.id}`} kind="subtitles" srcLang={t.lang} label={t.label} src={t.url} />)}
+        {subtitles.map((t) => <track key={t.id} id={`sub-${t.id}`} kind="subtitles" srcLang={t.lang} label={t.label} src={t.url} default={t === ccTrack} />)}
       </video>
 
       {waiting && !error && <div className="absolute inset-0 grid place-items-center pointer-events-none"><div className="w-14 h-14 rounded-full border-4 border-white/30 border-t-white animate-spin" /></div>}
@@ -260,7 +289,7 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
                     <>
                       <button type="button" onClick={() => setMenu('speed')} className="w-full flex justify-between px-4 h-10 items-center hover:bg-white/10"><span>Playback speed</span><span className="text-white/70">{speed === 1 ? 'Normal' : speed}</span></button>
                       {subtitles.length > 0 && <button type="button" onClick={() => setMenu('subs')} className="w-full flex justify-between px-4 h-10 items-center hover:bg-white/10"><span>Subtitles/CC ({subtitles.length})</span><span className="text-white/70 truncate ml-3">{ccTrack ? ccTrack.label : 'Off'}</span></button>}
-                      {levels.length > 0 && <button type="button" onClick={() => setMenu('quality')} className="w-full flex justify-between px-4 h-10 items-center hover:bg-white/10"><span>Quality</span><span className="text-white/70">{level === -1 ? `Auto${curH ? ` (${curH}p${curH >= 2160 ? ' 4K' : ''})` : ''}` : `${curH}p${curH >= 2160 ? ' 4K' : ''}`}</span></button>}
+                      {levels.length > 0 && <button type="button" onClick={() => setMenu('quality')} className="w-full flex justify-between px-4 h-10 items-center hover:bg-white/10"><span>Quality</span><span className="text-white/70 truncate ml-3">{qualityName}</span></button>}
                     </>
                   )}
                   {menu === 'speed' && SPEEDS.map((s) => (
@@ -269,13 +298,13 @@ export default function Player({ src, poster, subtitles = [], autoPlay = true, s
                     </button>
                   ))}
                   {menu === 'subs' && [{ lang: '', label: 'Off' }, ...subtitles].map((t) => (
-                    <button key={t.lang || 'off'} type="button" onClick={() => { setCcLang(t.lang); setMenu(null); }} className="w-full flex items-center gap-3 px-4 h-9 hover:bg-white/10">
-                      <span className="w-5">{(ccTrack ? ccTrack.lang === t.lang : !t.lang) && <Icon name="check" size={18} />}</span><span className="truncate">{t.label}</span>
+                    <button key={t.id || 'off'} type="button" onClick={() => { setCcLang(t.lang); setMenu(null); }} className="w-full flex items-center gap-3 px-4 h-9 hover:bg-white/10">
+                      <span className="w-5">{(ccTrack ? ccTrack.id === t.id : !t.lang) && <Icon name="check" size={18} />}</span><span className="truncate">{t.label}</span>
                     </button>
                   ))}
-                  {menu === 'quality' && [...levels.map((l) => ({ i: l.i, label: qualityLabel(l.h) })), { i: -1, label: 'Auto' }].map((l) => (
-                    <button key={l.i} type="button" onClick={() => setLevelTo(l.i)} className="w-full flex items-center gap-3 px-4 h-9 hover:bg-white/10">
-                      <span className="w-5">{level === l.i && <Icon name="check" size={18} />}</span>{l.label}
+                  {menu === 'quality' && qualityItems.map((q) => (
+                    <button key={q.key} type="button" onClick={q.pick} className="w-full flex items-center gap-3 px-4 h-9 hover:bg-white/10" title={q.premium ? 'About twice the usual bitrate: sharper in fast or detailed scenes. Never chosen automatically.' : undefined}>
+                      <span className="w-5">{q.on && <Icon name="check" size={18} />}</span>{q.label}
                     </button>
                   ))}
                 </div>

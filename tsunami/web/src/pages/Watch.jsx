@@ -7,7 +7,7 @@ import { SubscribeButton, Comments, RichText, ShareDialog } from '../components/
 import SaveDialog from '../components/SaveDialog.jsx';
 import { JoinButton, ReportDialog, Verified } from '../components/Membership.jsx';
 import Icon from '../components/Icons.jsx';
-import { api } from '../lib/api.js';
+import { api, loginUrl } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
 import { compact, subs, views, fullDate, timeAgo } from '../lib/format.js';
 
@@ -137,6 +137,58 @@ function MembersOnly({ body, onJoined }) {
   );
 }
 
+/**
+ * Age-restricted (18+) video the viewer can't watch yet: signed out → sign in; no birthday → add it in Mirai Account
+ * (checked again when they come back to this tab); under 18 → not available. The server refuses the media regardless.
+ */
+function AgeGate({ body, onVerified }) {
+  const { refreshMe } = useApp();
+  const { video, channel, reason, accountsUrl } = body;
+  const [checking, setChecking] = useState(false);
+  const recheck = useCallback(async () => {
+    setChecking(true);
+    try {
+      const r = await api.post('/me/age-check');
+      if (r.age_block !== reason) { refreshMe(); onVerified(); }
+    } catch { /* stay */ } finally { setChecking(false); }
+  }, [reason, onVerified, refreshMe]);
+  useEffect(() => {
+    if (reason !== 'no_birthday') return undefined;
+    const on = () => document.visibilityState === 'visible' && recheck();
+    document.addEventListener('visibilitychange', on);
+    window.addEventListener('focus', on);
+    return () => { document.removeEventListener('visibilitychange', on); window.removeEventListener('focus', on); };
+  }, [reason, recheck]);
+  const text = {
+    signed_out: ['Sign in to confirm your age', 'This video may be inappropriate for some viewers. Sign in with your Mirai Account to confirm you’re 18 or older.'],
+    no_birthday: ['Add your birthday to confirm your age', 'This video is only for viewers aged 18 or over. Add your birthday in Mirai Account, then come back to this page.'],
+    under_18: ['This video is age-restricted', 'It’s only available to viewers aged 18 or over.'],
+  }[reason] || ['This video is age-restricted', ''];
+  return (
+    <div className="max-w-[1100px] mx-auto px-4 sm:px-6 pt-6">
+      <div className="relative aspect-video rounded-xl overflow-hidden bg-black">
+        {video.thumb && <img src={video.thumb} alt="" className="absolute inset-0 w-full h-full object-cover opacity-40" />}
+        <div className="absolute inset-0 grid place-items-center text-center text-white p-6">
+          <div className="flex flex-col items-center gap-3" data-age-gate={reason}>
+            <span className="w-16 h-16 rounded-full bg-white/15 grid place-items-center text-xl font-bold">18+</span>
+            <h2 className="text-xl font-medium">{text[0]}</h2>
+            <p className="text-sm text-white/75 max-w-md">{text[1]}</p>
+            {reason === 'signed_out' && <a href={loginUrl()} className="h-9 px-4 rounded-full bg-white text-black text-sm font-medium grid place-items-center">Sign in</a>}
+            {reason === 'no_birthday' && (
+              <div className="flex flex-wrap justify-center gap-2">
+                <a href={`${accountsUrl}/myaccount/personal-info`} target="_blank" rel="noreferrer" className="h-9 px-4 rounded-full bg-white text-black text-sm font-medium grid place-items-center">Add birthday in Mirai Account</a>
+                <button type="button" onClick={recheck} disabled={checking} className="h-9 px-4 rounded-full bg-white/15 hover:bg-white/25 text-sm font-medium">{checking ? 'Checking…' : 'I’ve added it'}</button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      <h1 className="text-xl font-bold mt-3">{video.title}</h1>
+      <Link to={`/@${channel.handle}`} className="flex items-center gap-3 mt-3"><Avatar src={channel.avatar} name={channel.name} size={40} /><span className="font-medium">{channel.name}</span></Link>
+    </div>
+  );
+}
+
 function PlaylistPanel({ list, current }) {
   const pl = useFetch(`/playlists/${list}`);
   const ref = useRef(null);
@@ -210,13 +262,14 @@ export default function Watch() {
   if (!id) return <Empty title="No video selected" />;
   if (loading && !v) return <div className="grid place-items-center h-[60vh]"><Spinner size={48} /></div>;
   if (error?.body?.error === 'members_only') return <MembersOnly body={error.body} onJoined={reload} />;
+  if (error?.body?.error === 'age_restricted') return <AgeGate body={error.body} onVerified={reload} />;
   if (error || !v) return <Empty icon="eyeOff" title="This video isn't available anymore">It may have been removed, or set to private by its owner.</Empty>;
 
   const player = v.status === 'ready' ? (
     <div ref={setSlot} className={`bg-black ${theater ? 'w-full h-[min(56.25vw,calc(100vh-169px))] max-h-[calc(100vh-169px)] min-h-[480px]' : 'w-full aspect-video sm:rounded-xl'}`} />
   ) : (
     <div className="aspect-video sm:rounded-xl bg-black text-white grid place-items-center text-center p-6">
-      {v.status === 'removed' ? <div><Icon name="block" size={48} className="mx-auto text-white/70" /><p className="text-lg mt-3">This video was removed by a Tsunami admin</p><p className="text-sm text-white/60 mt-2">{v.removed_reason}</p><p className="text-xs text-white/40 mt-4">Only you{v.me.is_admin ? ' and admins' : ''} can see this page.</p></div>
+      {v.status === 'removed' ? <div><Icon name="block" size={48} className="mx-auto text-white/70" /><p className="text-lg mt-3">This video was removed by a Tsunami admin</p><p className="text-sm text-white/60 mt-2">{v.removed_reason}</p><p className="text-xs text-white/40 mt-4">Only you{v.me.is_staff ? ' and moderators' : ''} can see this page.</p></div>
         : v.status === 'failed' ? <div><p className="text-lg">Processing failed</p><p className="text-sm text-white/60 mt-2">{v.error}</p></div>
         : <div><Spinner size={48} /><p className="mt-4">Processing… {Math.round(v.progress)}%</p><p className="text-sm text-white/60">This video will be playable soon.</p></div>}
     </div>
@@ -247,7 +300,7 @@ export default function Watch() {
         <div className="flex-1 min-w-0">
           {!theater && <div className="sm:rounded-xl overflow-hidden">{player}</div>}
           <div className="px-4 sm:px-0">
-            <h1 className="text-xl font-bold mt-3 leading-7 break-words">{v.title}</h1>
+            <h1 className="text-xl font-bold mt-3 leading-7 break-words">{v.age_restricted && <span className="align-middle mr-2 rounded bg-red-600 text-white text-xs px-1.5 py-0.5" title="Age-restricted: only for viewers aged 18 or over">18+</span>}{v.title}</h1>
             <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
               <div className="flex items-center gap-3 min-w-0">
                 <Link to={`/@${v.channel.handle}`}><Avatar src={v.channel.avatar} name={v.channel.name} size={40} /></Link>

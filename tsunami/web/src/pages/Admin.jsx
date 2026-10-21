@@ -7,7 +7,14 @@ import { api, loginUrl } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
 import { compact, duration, fullDate, timeAgo } from '../lib/format.js';
 
-const NAV = [['', 'Overview', 'dashboard'], ['channels', 'Channels', 'people'], ['videos', 'Videos', 'content'], ['reports', 'Reports', 'flag'], ['live', 'Live', 'live'], ['users', 'Users', 'account']];
+// [path, label, icon, who]: moderators see the moderation sections; admins (and server owners) see everything.
+const NAV = [['', 'Overview', 'dashboard', 'admin'], ['reports', 'Reports', 'flag', 'moderator'], ['age', '18+ review', 'eyeOff', 'moderator'],
+  ['videos', 'Videos', 'content', 'moderator'], ['comments', 'Comments', 'comment', 'moderator'], ['channels', 'Channels', 'people', 'moderator'],
+  ['live', 'Live', 'live', 'admin'], ['users', 'Users', 'account', 'admin'], ['roles', 'Roles', 'shield', 'admin'], ['settings', 'Settings', 'settings', 'admin']];
+const isAdminRole = (role) => role === 'admin' || role === 'owner';
+const ROLE_LABEL = { owner: 'Server owner', admin: 'Admin', moderator: 'Moderator' };
+const RoleChip = ({ role }) => (role ? <span className={`rounded-full text-[10px] px-1.5 ${role === 'moderator' ? 'bg-green-500/15 text-green-700 dark:text-green-400' : 'bg-accent/15 text-accent'}`}>{ROLE_LABEL[role]}</span> : null);
+const AgeChip = ({ age }) => (age?.restricted ? <span className="rounded bg-red-600 text-white text-[10px] px-1" title={age.note || ''}>18+{age.source ? ` · ${age.source}` : ''}</span> : null);
 
 const bytes = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return `${n.toFixed(i ? 1 : 0)} ${u[i]}`; };
 const Stat = ({ label, value, sub, to }) => {
@@ -72,7 +79,9 @@ function Overview() {
         <Stat label="Open reports" value={data.open_reports} to="/admin/reports" />
         <Stat label="Live now" value={data.live_now} sub={`${data.watching_now} people on watch pages`} to="/admin/live" />
         <Stat label="Processing queue" value={data.queue.active + data.queue.waiting} sub={`${data.queue.active} running · ${data.queue.waiting} waiting · ${v.failed || 0} failed${data.encoder ? ` · ${data.encoder.gpu ? '⚡ ' : ''}${data.encoder.label}` : ''}`} to="/admin/videos?status=processing" />
-        <Stat label="Media storage" value={bytes(data.storage_bytes)} />
+        <Stat label="Media storage" value={bytes(data.storage_bytes)} sub={data.enhanced?.videos ? `${bytes(data.enhanced.bytes)} is Enhanced bitrate (${data.enhanced.videos} video${data.enhanced.videos === 1 ? '' : 's'})` : 'no Enhanced bitrate copies yet'} to="/admin/settings" />
+        <Stat label="18+ review queue" value={data.age_reviews} sub={`${data.age_restricted} age-restricted video${data.age_restricted === 1 ? '' : 's'}`} to="/admin/age" />
+        <Stat label="18+ check" value={data.scan.waiting ? `${data.scan.waiting} waiting` : 'Idle'} sub={`${data.scan.unscanned} not checked yet · ${data.scan.model.name}${data.scan.model.backend ? ` (${data.scan.model.backend})` : ''}`} to="/admin/settings" />
       </div>
       <div className="rounded-xl border border-line p-5">
         <h2 className="font-medium mb-3">Latest uploads</h2>
@@ -98,6 +107,9 @@ function VideoLine({ v, actions }) {
           {v.status === 'processing' && <span className="text-xs text-fg2">{Math.round(v.progress)}%</span>}
           {v.open_reports > 0 && <span className="text-xs text-red-500 inline-flex items-center gap-1"><Icon name="flag" size={14} />{v.open_reports} report{v.open_reports === 1 ? '' : 's'}</span>}
           {v.channel_suspended && <span className="text-xs text-red-500">channel suspended</span>}
+          <AgeChip age={v.age} />
+          {v.age?.review && <span className="text-xs text-amber-600">{v.age.review === 'appeal' ? 'creator asked for a review' : 'borderline: waiting for review'}</span>}
+          {v.enhanced?.length > 0 && <span className="text-xs text-fg2">Enhanced {v.enhanced.join('/')}p</span>}
           {(v.error || v.removed_reason) && <span className="text-xs text-fg2 truncate" title={v.error || v.removed_reason}>{v.error || v.removed_reason}</span>}
         </div>
       </div>
@@ -149,7 +161,8 @@ function ChannelDialog({ channel, onClose, onSaved }) {
 }
 
 function Channels() {
-  const { notify } = useApp();
+  const { notify, me } = useApp();
+  const admin = isAdminRole(me.user.role);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [kind, setKind] = useState('');
@@ -166,7 +179,7 @@ function Channels() {
   };
   return (
     <div>
-      <div className="flex items-center justify-between mb-4"><h1 className="text-2xl font-medium">Channels</h1><Button variant="accent" onClick={() => setEditing('new')}><Icon name="add" size={20} />Create channel</Button></div>
+      <div className="flex items-center justify-between mb-4"><h1 className="text-2xl font-medium">Channels</h1>{admin && <Button variant="accent" onClick={() => setEditing('new')}><Icon name="add" size={20} />Create channel</Button>}</div>
       <div className="flex flex-wrap gap-3 mb-4">
         <SearchBox value={q} onChange={setQ} placeholder="Search name, handle, owner or email" />
         <Select label="Status" value={status} onChange={setStatus} options={[{ value: '', label: 'Any' }, { value: 'active', label: 'Active' }, { value: 'suspended', label: 'Suspended' }]} className="w-36" />
@@ -197,14 +210,14 @@ function Channels() {
                   <div className="flex justify-end">
                     <Menu width={220} trigger={({ toggle }) => <IconButton icon="more" label="Actions" size={36} iconSize={20} onClick={toggle} />}
                       items={[
-                        { label: 'Manage…', icon: 'edit', onClick: () => setEditing(c) },
+                        admin && { label: 'Manage…', icon: 'edit', onClick: () => setEditing(c) },
                         { label: 'Videos', icon: 'content', onClick: () => { window.location.href = `/admin/videos?channel=${c.id}`; } },
-                        { label: c.verified ? 'Remove verification' : 'Verify', icon: 'verified', onClick: () => patch(c, { verified: !c.verified }, c.verified ? 'Verification removed' : 'Channel verified') },
+                        admin && { label: c.verified ? 'Remove verification' : 'Verify', icon: 'verified', onClick: () => patch(c, { verified: !c.verified }, c.verified ? 'Verification removed' : 'Channel verified') },
                         c.status === 'suspended'
                           ? { label: 'Reinstate', icon: 'refresh', onClick: () => patch(c, { status: 'active' }, 'Channel reinstated') }
                           : { label: 'Suspend…', icon: 'block', onClick: () => { const r = prompt(`Suspend ${c.name}? Reason shown to the owner:`, ''); if (r !== null) patch(c, { status: 'suspended', status_reason: r }, 'Channel suspended'); } },
-                        !c.is_primary && { divider: true },
-                        !c.is_primary && { label: 'Delete channel', icon: 'trash', danger: true, onClick: () => del(c) },
+                        admin && !c.is_primary && { divider: true },
+                        admin && !c.is_primary && { label: 'Delete channel', icon: 'trash', danger: true, onClick: () => del(c) },
                       ]} />
                   </div>
                 </td>
@@ -224,15 +237,19 @@ function Channels() {
 // ---------------------------------------------------------------- videos
 
 function useVideoActions(onDone) {
-  const { notify } = useApp();
+  const { notify, me } = useApp();
+  const admin = isAdminRole(me.user.role);
   const act = async (fn, msg) => { try { await fn(); notify(msg); onDone(); } catch (e) { notify(e.message); } };
+  const age = (v, on) => { const note = prompt(on ? `Age-restrict "${v.title}"? Note for the creator:` : `Remove the age restriction on "${v.title}"? Note for the creator:`, ''); if (note !== null) act(() => api.post(`/admin/videos/${v.id}/age`, { restricted: on, note }), on ? 'Video age-restricted' : 'Age restriction removed'); };
   return (v) => [
+    v.age?.restricted ? { label: 'Remove 18+ restriction…', icon: 'eye', onClick: () => age(v, false) } : { label: 'Age-restrict (18+)…', icon: 'eyeOff', onClick: () => age(v, true) },
+    { label: 'Run the 18+ check again', icon: 'refresh', onClick: () => act(() => api.post(`/admin/videos/${v.id}/scan`), 'Checked') },
     v.status !== 'removed' && { label: 'Take down…', icon: 'block', onClick: () => { const r = prompt(`Take down "${v.title}"? Reason shown to the creator:`, 'Removed for violating the community guidelines'); if (r !== null) act(() => api.post(`/admin/videos/${v.id}/remove`, { reason: r }), 'Video taken down'); } },
     v.status === 'removed' && { label: 'Restore', icon: 'refresh', onClick: () => act(() => api.post(`/admin/videos/${v.id}/restore`), 'Video restored') },
-    v.status === 'failed' && { label: 'Retry processing', icon: 'refresh', onClick: () => act(() => api.post(`/admin/videos/${v.id}/retry`), 'Processing again') },
+    admin && v.status === 'failed' && { label: 'Retry processing', icon: 'refresh', onClick: () => act(() => api.post(`/admin/videos/${v.id}/retry`), 'Processing again') },
     { label: 'Open', icon: 'play', onClick: () => window.open(`/watch?v=${v.id}`, '_blank') },
-    { divider: true },
-    { label: 'Delete permanently', icon: 'trash', danger: true, onClick: () => confirm(`Delete "${v.title}" permanently?`) && act(() => api.del(`/admin/videos/${v.id}`), 'Video deleted') },
+    admin && { divider: true },
+    admin && { label: 'Delete permanently', icon: 'trash', danger: true, onClick: () => confirm(`Delete "${v.title}" permanently?`) && act(() => api.del(`/admin/videos/${v.id}`), 'Video deleted') },
   ];
 }
 
@@ -242,10 +259,11 @@ function Videos() {
   const [status, setStatus] = useState(params.get('status') || '');
   const [visibility, setVisibility] = useState('');
   const [reported, setReported] = useState(params.get('reported') === '1');
+  const [ageOnly, setAgeOnly] = useState(false);
   const [sort, setSort] = useState('');
   const channel = params.get('channel') || '';
   const dq = useDebounced(q);
-  const list = usePagedList('/admin/videos', `q=${encodeURIComponent(dq)}&status=${status}&visibility=${visibility}&reported=${reported ? 1 : ''}&sort=${sort}&channel=${channel}`);
+  const list = usePagedList('/admin/videos', `q=${encodeURIComponent(dq)}&status=${status}&visibility=${visibility}&reported=${reported ? 1 : ''}&age=${ageOnly ? 1 : ''}&sort=${sort}&channel=${channel}`);
   const actions = useVideoActions(() => list.reload());
   // Keep processing progress fresh.
   useEffect(() => {
@@ -262,6 +280,7 @@ function Videos() {
         <Select label="Visibility" value={visibility} onChange={setVisibility} options={[{ value: '', label: 'Any' }, 'public', 'unlisted', 'private', 'members']} className="w-36" />
         <Select label="Sort" value={sort} onChange={setSort} options={[{ value: '', label: 'Newest' }, { value: 'views', label: 'Most viewed' }, { value: 'likes', label: 'Most liked' }, { value: 'reports', label: 'Most reported' }]} className="w-40" />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reported} onChange={(e) => setReported(e.target.checked)} className="w-4 h-4 accent-accent" />Reported only</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ageOnly} onChange={(e) => setAgeOnly(e.target.checked)} className="w-4 h-4 accent-accent" />18+ only</label>
       </div>
       <div className="rounded-xl border border-line px-4">
         {(list.data?.items || []).map((v) => (
@@ -368,7 +387,7 @@ function Users() {
           <tbody>
             {(list.data?.items || []).map((u) => (
               <tr key={u.id} className="border-b border-line">
-                <td className="py-2.5"><div className="flex items-center gap-3"><Avatar src={u.picture} name={u.name} size={32} /><div><div className="font-medium flex items-center gap-1.5">{u.name}{u.is_admin && <span className="rounded-full bg-accent/15 text-accent text-[10px] px-1.5">admin</span>}</div><div className="text-xs text-fg2">{u.email}</div></div></div></td>
+                <td className="py-2.5"><div className="flex items-center gap-3"><Avatar src={u.picture} name={u.name} size={32} /><div><div className="font-medium flex items-center gap-1.5">{u.name}<RoleChip role={u.role} /></div><div className="text-xs text-fg2">{u.email}</div></div></div></td>
                 <td>{u.handle && <Link to={`/@${u.handle}`} className="text-accent">@{u.handle}</Link>}</td>
                 <td className="text-right">{u.channels}</td>
                 <td className="text-right">{u.videos}</td>
@@ -380,7 +399,209 @@ function Users() {
         </table>
       </div>
       <Pager list={list} />
-      <p className="text-xs text-fg2 mt-6">Admins are managed in Mirai Account: <code className="bg-chip px-1 rounded">node accounts/scripts/admin.js make-admin &lt;username&gt;</code>. They sign out and back in to Tsunami for it to take effect.</p>
+      <p className="text-xs text-fg2 mt-6">Give people the Admin or Moderator role under <Link to="/admin/roles" className="text-accent">Roles</Link>. Server owners are admins in Mirai Account (<code className="bg-chip px-1 rounded">node accounts/scripts/admin.js make-admin &lt;username&gt;</code>).</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 18+ review
+
+/** Borderline scans and creators' review requests. Restrict or clear (with a note for the creator), or keep as is. */
+function AgeReviews() {
+  const { notify } = useApp();
+  const { data, reload } = useFetch('/admin/age-reviews');
+  const act = async (v, kind) => {
+    const q = { restrict: 'Age-restrict this video? Note for the creator:', clear: 'Mark it suitable for everyone? Note for the creator:', keep: v.age.restricted ? 'Keep the restriction? Note for the creator:' : 'Leave it unrestricted?' }[kind];
+    const note = prompt(q, '');
+    if (note === null) return;
+    try {
+      if (kind === 'keep') await api.post(`/admin/videos/${v.id}/age/dismiss`, { note });
+      else await api.post(`/admin/videos/${v.id}/age`, { restricted: kind === 'restrict', note });
+      notify({ restrict: 'Video age-restricted', clear: 'Age restriction cleared', keep: 'Review closed' }[kind]);
+      reload();
+    } catch (e) { notify(e.message); }
+  };
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  return (
+    <div>
+      <h1 className="text-2xl font-medium mb-1">18+ review</h1>
+      <p className="text-sm text-fg2 mb-4">Videos the automatic check found borderline, and age restrictions the creator asked you to look at again.</p>
+      {!data ? <Spinner /> : !data.length ? <Empty icon="eyeOff" title="Nothing to review">Borderline videos and review requests show up here.</Empty> : (
+        <div className="space-y-3">
+          {data.map((v) => (
+            <div key={v.id} className="rounded-xl border border-line p-4" data-age-review={v.id}>
+              <div className="text-sm mb-2 font-medium">{v.age.review === 'appeal' ? 'The creator asked for a review' : 'Borderline result from the automatic check'} · <span className="text-fg2 font-normal">{v.age.review_at ? timeAgo(v.age.review_at) : ''}</span></div>
+              {v.age.review_note && <p className="text-sm whitespace-pre-wrap mb-2 rounded-lg bg-chip p-3">“{v.age.review_note}”</p>}
+              <VideoLine v={v} />
+              <p className="text-xs text-fg2 mt-2">Highest score {v.age.score != null ? pct(v.age.score) : 'not checked'}{v.top_frames.length ? ` · top frames: ${v.top_frames.map((f) => `${f.at < 0 ? 'thumbnail' : `${Math.floor(f.at / 60)}:${String(Math.floor(f.at % 60)).padStart(2, '0')}`} ${pct(f.porn + f.hentai)}`).join(', ')}` : ''}{v.age.restricted ? ` · restricted by ${v.age.source}: ${v.age.note || ''}` : ''}</p>
+              <div className="flex flex-wrap gap-2 justify-end mt-2">
+                <Button variant="tonal" onClick={() => act(v, 'keep')}>{v.age.restricted ? 'Keep restriction' : 'Leave as is'}</Button>
+                {v.age.restricted ? <Button variant="accent" onClick={() => act(v, 'clear')}>Remove restriction</Button> : <Button variant="accent" className="!bg-red-600" onClick={() => act(v, 'restrict')}>Age-restrict (18+)</Button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- comments
+
+function Comments() {
+  const { notify } = useApp();
+  const [q, setQ] = useState('');
+  const [hidden, setHidden] = useState(false);
+  const dq = useDebounced(q);
+  const list = usePagedList('/admin/comments', `q=${encodeURIComponent(dq)}&hidden=${hidden ? 1 : ''}`);
+  const act = async (c, action) => {
+    try {
+      if (action === 'delete') { if (!confirm('Delete this comment and its replies?')) return; await api.del(`/admin/comments/${c.id}`); }
+      else await api.post(`/admin/comments/${c.id}`, { action });
+      notify({ hide: 'Comment hidden', restore: 'Comment restored', delete: 'Comment deleted' }[action]); list.reload();
+    } catch (e) { notify(e.message); }
+  };
+  return (
+    <div>
+      <h1 className="text-2xl font-medium mb-4">Comments</h1>
+      <div className="flex flex-wrap gap-3 mb-4 items-center">
+        <SearchBox value={q} onChange={setQ} placeholder="Search text, author, video title or id" />
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} className="w-4 h-4 accent-accent" />Hidden only</label>
+      </div>
+      <div className="rounded-xl border border-line divide-y divide-line">
+        {(list.data?.items || []).map((c) => (
+          <div key={c.id} className="flex gap-3 px-4 py-3 text-sm" data-admin-comment={c.id}>
+            <div className="flex-1 min-w-0">
+              <div className="text-xs text-fg2">{c.author.name} · {timeAgo(c.created_at)} · on <Link to={`/watch?v=${c.video.id}`} className="text-accent">{c.video.title}</Link>{c.parent_id ? ' · reply' : ''}{c.hidden && <span className="ml-2 text-red-500">hidden</span>}</div>
+              <p className={`whitespace-pre-wrap break-words mt-0.5 ${c.hidden ? 'text-fg2 line-through' : ''}`}>{c.text}</p>
+            </div>
+            <div className="flex gap-1 items-start">
+              <Button variant="tonal" onClick={() => act(c, c.hidden ? 'restore' : 'hide')}>{c.hidden ? 'Restore' : 'Hide'}</Button>
+              <IconButton icon="trash" label="Delete" size={36} iconSize={20} onClick={() => act(c, 'delete')} />
+            </div>
+          </div>
+        ))}
+        {list.data && !list.data.items.length && <p className="text-center text-fg2 py-12">No comments match.</p>}
+      </div>
+      <Pager list={list} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- roles
+
+const AUDIT_TEXT = { role_grant: 'gave a role to', role_remove: 'removed the role of', age_restrict: 'age-restricted', age_clear: 'cleared the age restriction on', age_keep: 'kept the age restriction on',
+  age_ok: 'reviewed (no restriction)', video_remove: 'took down', video_restore: 'restored', video_delete: 'deleted', comment_hide: 'hid a comment by', comment_restore: 'restored a comment by',
+  comment_delete: 'deleted a comment by', channel_suspend: 'suspended', channel_reinstate: 'reinstated', settings: 'changed', job_scan: 'started', job_enhance: 'started', job_subtitles: 'ran' };
+
+function Roles() {
+  const { notify, me } = useApp();
+  const staff = useFetch('/admin/roles');
+  const [kind, setKind] = useState('roles');
+  const audit = usePagedList('/admin/audit', `kind=${kind}`);
+  const [q, setQ] = useState('');
+  const dq = useDebounced(q);
+  const found = useFetch(dq.trim() ? `/admin/users?q=${encodeURIComponent(dq.trim())}&limit=8` : null);
+  const setRole = async (u, role) => {
+    if (u.id === me.user.id && !role && !confirm('Remove your own role? You’ll lose access to the admin panel.')) return;
+    try { await api.put(`/admin/roles/${u.id}`, { role }); notify(role ? `${u.name} is now ${role === 'admin' ? 'an admin' : 'a moderator'}` : `Removed ${u.name}’s role`); staff.reload(); found.reload(); audit.reload(); } catch (e) { notify(e.message); }
+  };
+  const RolePicker = ({ u }) => (u.role === 'owner'
+    ? <span className="text-xs text-fg2" title="Admins in Mirai Account are always Tsunami admins">Server owner</span>
+    : <select aria-label={`Role for ${u.name}`} value={u.role || ''} onChange={(e) => setRole(u, e.target.value || null)} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm [&>option]:bg-menu">
+      <option value="">No role</option><option value="moderator">Moderator</option><option value="admin">Admin</option>
+    </select>);
+  const Person = ({ u }) => (
+    <div className="flex items-center gap-3 px-4 py-2.5 text-sm" data-person={u.email || u.id}>
+      <Avatar src={u.picture} name={u.name} size={32} />
+      <div className="flex-1 min-w-0"><div className="font-medium flex items-center gap-1.5">{u.name}<RoleChip role={u.role} /></div><div className="text-xs text-fg2 truncate">{u.email}{u.handle ? ` · @${u.handle}` : ''}</div></div>
+      <RolePicker u={u} />
+    </div>
+  );
+  return (
+    <div className="space-y-6 max-w-4xl">
+      <div>
+        <h1 className="text-2xl font-medium">Roles</h1>
+        <p className="text-sm text-fg2 mt-1"><b>Moderators</b> handle reports and the 18+ queue, take down and restore videos, hide comments and suspend channels. <b>Admins</b> can do everything, including settings and roles. Server owners are admins in Mirai Account and can’t be changed here.</p>
+      </div>
+      <section>
+        <h2 className="font-medium mb-2">Add someone</h2>
+        <SearchBox value={q} onChange={setQ} placeholder="Search people by name or email" />
+        {found.data && <div className="rounded-xl border border-line divide-y divide-line mt-2">{found.data.items.map((u) => <Person key={u.id} u={u} />)}{!found.data.items.length && <p className="text-sm text-fg2 p-4">Nobody matches. People appear here after they sign in to Tsunami once.</p>}</div>}
+      </section>
+      <section>
+        <h2 className="font-medium mb-2">People with a role</h2>
+        <div className="rounded-xl border border-line divide-y divide-line">{(staff.data || []).map((u) => <Person key={u.id} u={u} />)}</div>
+      </section>
+      <section>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="font-medium">Activity</h2>
+          <Select label="Show" value={kind} onChange={setKind} options={[{ value: 'roles', label: 'Role changes' }, { value: '', label: 'Everything' }]} className="w-44" />
+        </div>
+        <div className="rounded-xl border border-line divide-y divide-line" data-audit>
+          {(audit.data?.items || []).map((a) => (
+            <div key={a.id} className="px-4 py-2.5 text-sm" data-audit-row={a.action}>
+              <b>{a.actor_name}</b> {AUDIT_TEXT[a.action] || a.action} <b>{a.target_name || a.target_id}</b>{a.detail && <span className="text-fg2"> · {a.detail}</span>}
+              <div className="text-xs text-fg2">{fullDate(a.at)} · {new Date(a.at).toLocaleTimeString()}</div>
+            </div>
+          ))}
+          {audit.data && !audit.data.items.length && <p className="text-sm text-fg2 p-4">Nothing yet.</p>}
+        </div>
+        <Pager list={audit} />
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- settings
+
+function Settings() {
+  const { notify } = useApp();
+  const { data, reload } = useFetch('/admin/settings');
+  const [f, setF] = useState(null);
+  useEffect(() => { if (data && !f) setF(data.settings); }, [data, f]);
+  if (!data || !f) return <Spinner />;
+  const set = (k) => (x) => setF((s) => ({ ...s, [k]: x }));
+  const save = async () => { try { setF((await api.patch('/admin/settings', f)).settings); notify('Settings saved'); reload(); } catch (e) { notify(e.message); } };
+  const job = async (name, body) => { try { notify((await api.post(`/admin/jobs/${name}`, body)).message); reload(); } catch (e) { notify(e.message); } };
+  const Toggle = ({ k, label, hint }) => (
+    <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={!!f[k]} onChange={(e) => set(k)(e.target.checked)} className="w-4 h-4 mt-0.5 accent-accent" />
+      <span><span className="font-medium">{label}</span>{hint && <span className="block text-xs text-fg2">{hint}</span>}</span></label>
+  );
+  const Pct = ({ k, label }) => <Field label={label} type="number" min={1} max={100} value={Math.round(f[k] * 100)} onChange={(x) => set(k)(Math.min(100, Math.max(1, Number(x) || 1)) / 100)} />;
+  return (
+    <div className="space-y-6 max-w-3xl">
+      <div className="flex items-center justify-between"><h1 className="text-2xl font-medium">Settings</h1><Button variant="accent" onClick={save}>Save</Button></div>
+      <section className="rounded-xl border border-line p-5 space-y-4" data-settings="nsfw">
+        <h2 className="font-medium">18+ detection</h2>
+        <p className="text-xs text-fg2">After a video is published, about one frame every 5 seconds (up to 60) and the thumbnail are checked on this server with {data.model.name} ({data.model.licence} licence{data.model.backend ? `, ${data.model.backend}` : ''}). Nothing is sent anywhere. A frame’s score is how likely it shows sexual content.</p>
+        <Toggle k="nsfw_enabled" label="Check new uploads" />
+        <Toggle k="nsfw_backfill" label="Check older videos in the background when the server starts" />
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Pct k="nsfw_auto" label="Clearly explicit at (%)" />
+          <Field label="…in this many frames" type="number" min={1} max={60} value={f.nsfw_auto_frames} onChange={(x) => set('nsfw_auto_frames')(Number(x) || 1)} />
+          <Pct k="nsfw_review" label="Send for review at (%)" />
+        </div>
+        <p className="text-xs text-fg2">Clearly explicit videos are age-restricted automatically and the creator is told why. Videos over the review score go to the <Link to="/admin/age" className="text-accent">18+ review</Link> queue. A moderator’s decision is never changed by a later check.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="tonal" onClick={() => job('scan', {})}>Check videos not checked yet</Button>
+          <Button variant="tonal" onClick={() => confirm('Check every video again with the current settings?') && job('scan', { all: true })}>Check all videos again</Button>
+          <span className="text-xs text-fg2 self-center">{data.scan.waiting ? `${data.scan.waiting} waiting` : 'Nothing waiting'}</span>
+        </div>
+      </section>
+      <section className="rounded-xl border border-line p-5 space-y-4" data-settings="enhanced">
+        <h2 className="font-medium">Enhanced bitrate</h2>
+        <p className="text-xs text-fg2">An extra copy of 1080p, 1440p and 4K videos at about twice the usual bitrate, made from the original upload. Viewers pick it in the quality menu (“1080p Enhanced bitrate”); automatic quality never uses it.</p>
+        <Toggle k="enhanced_enabled" label="Make and offer Enhanced bitrate copies" />
+        <Toggle k="enhanced_signed_in" label="Only for signed-in viewers" />
+        <p className="text-sm">Storage used: <b data-enhanced-bytes>{bytes(data.enhanced.bytes)}</b> for {data.enhanced.videos} video{data.enhanced.videos === 1 ? '' : 's'}.{data.queue.enhance_waiting ? ` ${data.queue.enhance_waiting} waiting to be made.` : ''}</p>
+        <Button variant="tonal" onClick={() => job('enhance', {})}>Add enhanced bitrate to existing videos</Button>
+      </section>
+      <section className="rounded-xl border border-line p-5 space-y-3">
+        <h2 className="font-medium">Embedded subtitles</h2>
+        <p className="text-xs text-fg2">New uploads get the text subtitles inside their file (SRT, ASS, MP4 text, WebVTT) as captions. Older videos whose original upload is kept can be checked again.</p>
+        <Button variant="tonal" onClick={() => job('subtitles', {})}>Check existing videos for subtitles</Button>
+      </section>
     </div>
   );
 }
@@ -388,32 +609,41 @@ function Users() {
 export default function Admin() {
   const { section = '' } = useParams();
   const { me } = useApp();
-  const counts = useFetch(me.user?.is_admin ? '/admin/overview' : null);
+  const counts = useFetch(me.user?.is_staff ? '/admin/counts' : null, [section]);
   if (me.loading) return null;
-  if (!me.user) return <Empty icon="shield" title="Admin panel"><a href={loginUrl()} className="text-accent">Sign in</a> with an admin account.</Empty>;
-  if (!me.user.is_admin) return <Empty icon="shield" title="Admins only">Your account isn't a Tsunami admin.</Empty>;
+  if (!me.user) return <Empty icon="shield" title="Admin panel"><a href={loginUrl()} className="text-accent">Sign in</a> with an admin or moderator account.</Empty>;
+  if (!me.user.is_staff) return <Empty icon="shield" title="Admins only">Your account isn't a Tsunami admin or moderator.</Empty>;
+  const admin = isAdminRole(me.user.role);
+  const nav = NAV.filter((n) => admin || n[3] === 'moderator');
+  // Moderators start at the reports queue; sections they can't use aren't shown (the server refuses them anyway).
+  const shown = nav.some((n) => n[0] === section) ? section : nav[0][0];
+  const badge = (k) => (k === 'reports' ? counts.data?.open_reports : k === 'age' ? counts.data?.age_reviews : 0);
   return (
     <div className="flex min-h-[calc(100vh-56px)]">
       <aside className="hidden md:flex flex-col w-[240px] shrink-0 border-r border-line py-6">
-        <div className="flex items-center gap-3 px-6 pb-6"><Icon name="shield" size={32} className="text-accent" /><div><div className="font-medium">Admin panel</div><div className="text-xs text-fg2">Tsunami</div></div></div>
-        {NAV.map(([k, l, icon]) => (
+        <div className="flex items-center gap-3 px-6 pb-6"><Icon name="shield" size={32} className="text-accent" /><div><div className="font-medium">{admin ? 'Admin panel' : 'Moderation'}</div><div className="text-xs text-fg2">Tsunami · {ROLE_LABEL[me.user.role]}</div></div></div>
+        {nav.map(([k, l, icon]) => (
           <NavLink key={k} to={`/admin${k ? `/${k}` : ''}`} end
-            className={({ isActive }) => `flex items-center gap-6 h-12 px-6 text-[15px] ${isActive ? 'bg-chip text-accent border-l-4 border-accent pl-5' : 'hover:bg-hover'}`}>
+            className={() => `flex items-center gap-6 h-12 px-6 text-[15px] ${shown === k ? 'bg-chip text-accent border-l-4 border-accent pl-5' : 'hover:bg-hover'}`}>
             <Icon name={icon} /><span className="flex-1">{l}</span>
-            {k === 'reports' && counts.data?.open_reports > 0 && <span className="rounded-full bg-red-500 text-white text-xs px-1.5 min-w-5 text-center">{counts.data.open_reports}</span>}
+            {badge(k) > 0 && <span className="rounded-full bg-red-500 text-white text-xs px-1.5 min-w-5 text-center">{badge(k)}</span>}
           </NavLink>
         ))}
       </aside>
       <div className="flex-1 min-w-0 p-4 sm:p-8">
         <div className="md:hidden flex gap-2 mb-6 overflow-x-auto no-scrollbar">
-          {NAV.map(([k, l]) => <NavLink key={k} to={`/admin${k ? `/${k}` : ''}`} end className={({ isActive }) => `h-9 px-4 rounded-full text-sm font-medium grid place-items-center whitespace-nowrap ${isActive ? 'bg-fg text-bg' : 'bg-chip'}`}>{l}</NavLink>)}
+          {nav.map(([k, l]) => <NavLink key={k} to={`/admin${k ? `/${k}` : ''}`} end className={() => `h-9 px-4 rounded-full text-sm font-medium grid place-items-center whitespace-nowrap ${shown === k ? 'bg-fg text-bg' : 'bg-chip'}`}>{l}</NavLink>)}
         </div>
-        {section === '' && <Overview />}
-        {section === 'channels' && <Channels />}
-        {section === 'videos' && <Videos />}
-        {section === 'reports' && <Reports />}
-        {section === 'live' && <Live />}
-        {section === 'users' && <Users />}
+        {shown === '' && <Overview />}
+        {shown === 'channels' && <Channels />}
+        {shown === 'videos' && <Videos />}
+        {shown === 'reports' && <Reports />}
+        {shown === 'age' && <AgeReviews />}
+        {shown === 'comments' && <Comments />}
+        {shown === 'live' && <Live />}
+        {shown === 'users' && <Users />}
+        {shown === 'roles' && <Roles />}
+        {shown === 'settings' && <Settings />}
       </div>
     </div>
   );

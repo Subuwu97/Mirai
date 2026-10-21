@@ -91,16 +91,53 @@ function MusicEditor({ music, onChange, videoId, canRecognize, ready }) {
   );
 }
 
+const AGE_BY = { auto: 'the automatic check', moderator: 'a moderator', creator: 'you' };
+
+/**
+ * 18+ restriction: creators can mark their own video 18+, and remove only a mark they set. A restriction from the
+ * automatic check or a moderator stays until a moderator reviews it; the creator can ask for that review here.
+ */
+function AgeSection({ v, value, onChange, onUpdated }) {
+  const { notify } = useApp();
+  const a = v.age || {};
+  const locked = a.restricted && a.source !== 'creator';
+  const ask = async () => {
+    const note = prompt('Tell the moderators why this video is suitable for everyone (optional):', '');
+    if (note === null) return;
+    try { onUpdated(await api.post(`/videos/${v.id}/age-review`, { note })); notify('Review requested. You’ll get a notification with the decision.'); } catch (e) { notify(e.message); }
+  };
+  return (
+    <div className="rounded-lg border border-line p-3 text-sm space-y-2" data-age-section>
+      <label className={`flex items-center gap-3 ${locked ? 'opacity-70' : ''}`}>
+        <input type="checkbox" checked={locked || value} disabled={locked} onChange={(e) => onChange(e.target.checked)} className="w-4 h-4 accent-accent" />
+        <span><b>Age-restricted (18+)</b><span className="block text-xs text-fg2">Only signed-in viewers aged 18 or over can watch it. It’s left out of Home, Shorts, search and recommendations for everyone else.</span></span>
+      </label>
+      {a.restricted && a.source !== 'creator' && (
+        <div className="rounded-lg bg-red-500/10 text-red-700 dark:text-red-300 p-3 space-y-2">
+          <p>Restricted by {AGE_BY[a.source] || 'a moderator'}{a.at ? ` ${timeAgo(a.at)}` : ''}. {a.note}</p>
+          {a.review === 'appeal'
+            ? <p className="text-fg2">You asked for a review{a.review_note ? `: “${a.review_note}”` : ''}. A moderator will look at it.</p>
+            : <Button variant="tonal" onClick={ask}>Ask for a review</Button>}
+        </div>
+      )}
+      {!a.restricted && a.source === 'moderator' && <p className="text-xs text-fg2">A moderator reviewed this video{a.note ? `: ${a.note}` : ''}.</p>}
+    </div>
+  );
+}
+
 function EditVideo({ v, onClose, onSaved, categories }) {
   const { notify, cfg } = useApp();
   const tiers = useFetch('/studio/memberships');
   const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short,
-    members_tier: v.members_tier || 1, music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
+    members_tier: v.members_tier || 1, age_restricted: !!v.age?.restricted && v.age?.source === 'creator', music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
   const [thumb, setThumb] = useState(v.thumb);
   const ref = useRef(null);
   const set = (k) => (x) => setF((s) => ({ ...s, [k]: x }));
   const save = async () => {
-    try { onSaved(await api.patch(`/videos/${v.id}`, f)); onClose(); } catch (e) { notify(e.message); }
+    // A restriction from the check or a moderator isn't the creator's to change, so only send their own choice.
+    const body = { ...f };
+    if (v.age?.restricted && v.age.source !== 'creator') delete body.age_restricted;
+    try { onSaved(await api.patch(`/videos/${v.id}`, body)); onClose(); } catch (e) { notify(e.message); }
   };
   const activeTiers = (tiers.data?.tiers || []).filter((t) => t.active);
   const upThumb = async (file) => { const fd = new FormData(); fd.append('image', file); const r = await uploadWithProgress(`/videos/${v.id}/thumbnail`, fd); setThumb(r.thumb); };
@@ -122,8 +159,9 @@ function EditVideo({ v, onClose, onSaved, categories }) {
               options={activeTiers.map((t) => ({ value: String(t.position), label: t.position === 1 ? `All members (${t.name} and up)` : `${t.name} and higher levels` }))} />
           )}
           {!activeTiers.length && tiers.data && <p className="text-xs text-fg2 -mt-2">Want members-only videos? <Link to="/studio/memberships" className="text-accent">Set up memberships</Link>.</p>}
+          <AgeSection v={v} value={f.age_restricted} onChange={set('age_restricted')} onUpdated={onSaved} />
           <MusicEditor music={f.music} onChange={set('music')} videoId={v.id} canRecognize={!!cfg.musicRecognition} ready={v.status === 'ready'} />
-          <Subtitles videoId={v.id} />
+          <Subtitles videoId={v.id} pictureSubs={v.picture_subs} canRecheck={v.has_original} />
         </div>
         <div className="md:w-[280px] space-y-3">
           <div className="aspect-video rounded-lg overflow-hidden bg-chip">{thumb && <img src={thumb} alt="" className="w-full h-full object-cover" />}</div>
@@ -187,8 +225,10 @@ function Content() {
                       {v.status === 'processing' && <div className="text-xs text-accent mt-1">Processing {Math.round(v.progress)}%</div>}
                       {v.status === 'failed' && <div className="text-xs text-red-500 mt-1" title={v.error}>Processing failed</div>}
                       {v.status === 'removed' && <div className="text-xs text-red-500 mt-1" title={v.removed_reason}>Removed by an admin</div>}
+                      {v.age?.restricted && <div className="text-xs text-red-500 mt-1" title={v.age.note || ''}>Age-restricted (18+){v.age.source !== 'creator' ? ` by ${AGE_BY[v.age.source] || 'a moderator'}` : ''}{v.age.review === 'appeal' ? ' · review requested' : ''}</div>}
                       <div className="flex gap-2 mt-1 text-[11px] text-fg2">
                         {v.subtitles?.length > 0 && <span className="inline-flex items-center gap-0.5"><Icon name="cc" size={14} />{v.subtitles.length}</span>}
+                        {v.enhanced?.length > 0 && <span title="Has an Enhanced bitrate copy">{v.enhanced[v.enhanced.length - 1]}p Enhanced</span>}
                         {v.music?.length > 0 && <span className="inline-flex items-center gap-0.5"><Icon name="music" size={14} />{v.music[0].artist || v.music[0].title}</span>}
                       </div>
                     </div>
