@@ -92,6 +92,12 @@ Get-NetFirewallRule -DisplayName 'Mirai *', 'Minami *', 'HyRain *' -ErrorAction 
 foreach ($p in $ports) {
   New-NetFirewallRule -DisplayName $p.Name -Direction Inbound -Protocol TCP -LocalPort ($p.Ports | ForEach-Object { [int]$_ }) -Action Allow -Profile Any | Out-Null
 }
+# Hikari's bigger calls (its SFU): media on RTC_MIN_PORT-RTC_MAX_PORT, UDP and TCP.
+$hkEnv = Join-Path $Root '..\hikari\server\.env'
+if (Test-Path $hkEnv) {
+  $rtc = "$(Get-EnvValue $hkEnv 'RTC_MIN_PORT' 40000)-$(Get-EnvValue $hkEnv 'RTC_MAX_PORT' 40100)"
+  foreach ($proto in 'UDP', 'TCP') { New-NetFirewallRule -DisplayName "Mirai Hikari calls ($proto)" -Direction Inbound -Protocol $proto -LocalPort $rtc -Action Allow -Profile Any | Out-Null }
+}
 
 Unregister-ScheduledTask -TaskName $BackupTask -Confirm:$false -ErrorAction SilentlyContinue
 if (-not $NoBackup) {

@@ -155,6 +155,8 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "ufw is active. To open the ports, run (skip any you don't use):"
   [[ -f "$ROOT/Caddyfile" ]] && echo "  sudo ufw allow 80,443/tcp                # HTTPS through Caddy (then the 4000-4600 ports can stay closed)"
   echo "  sudo ufw allow 4000:4700/tcp           # web apps, WebDAV, CalDAV/CardDAV, Hikari (or only expose your reverse proxy's 80/443)"
+  echo "  sudo ufw allow 40000:40100/udp         # Hikari's bigger calls (SFU; RTC_MIN_PORT-RTC_MAX_PORT in hikari/server/.env)"
+  echo "  sudo ufw allow 40000:40100/tcp         # the same, for networks that block UDP"
   echo "  sudo ufw allow 1935/tcp                # RTMP for OBS"
   echo "  sudo ufw allow 25,465,587,993,143/tcp  # mail (or 2525,1465,2587,1993,1143 without --standard-ports)"
 fi
