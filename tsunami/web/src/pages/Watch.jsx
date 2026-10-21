@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { play as playVideo, attach, detach, updateHandlers, seek as seekTo } from '../lib/miniplayer.js';
+import { play as playVideo, attach, detach, updateHandlers, seek as seekTo, currentTime, videoElement } from '../lib/miniplayer.js';
+import { localResume, resumePoint, parseT } from '../lib/prefs.js';
+import { chapterAt } from '../../../../shared/chapters.js';
+import { StoryboardFrame } from '../components/PlayerParts.jsx';
 import { VideoRow } from '../components/VideoCard.jsx';
 import { Avatar, Pill, Spinner, Empty, IconButton, Menu } from '../components/ui.jsx';
 import { SubscribeButton, Comments, RichText, ShareDialog } from '../components/Social.jsx';
@@ -9,12 +12,13 @@ import { JoinButton, ReportDialog, Verified } from '../components/Membership.jsx
 import Icon from '../components/Icons.jsx';
 import { api, loginUrl } from '../lib/api.js';
 import { useApp, useFetch } from '../lib/app.jsx';
-import { compact, subs, views, fullDate, timeAgo } from '../lib/format.js';
+import { compact, subs, views, fullDate, timeAgo, duration as fmtDur } from '../lib/format.js';
 
-function Actions({ v, setV, time }) {
+function Actions({ v, setV }) {
   const { requireLogin, notify } = useApp();
   const [saveOpen, setSaveOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [shareAt, setShareAt] = useState(0); // where the video was when Share was clicked ("Start at")
   const [reportOpen, setReportOpen] = useState(false);
   const rate = requireLogin(async (value) => {
     const next = v.me.rating === value ? 0 : value;
@@ -32,7 +36,7 @@ function Actions({ v, setV, time }) {
         <span className="w-px h-6 bg-line" />
         <button type="button" onClick={() => rate(-1)} className="h-full px-4 rounded-r-full hover:bg-chip-hover" title="I dislike this"><Icon name="dislike" filled={v.me.rating === -1} /></button>
       </div>
-      <Pill icon="share" onClick={() => setShareOpen(true)}>Share</Pill>
+      <Pill icon="share" onClick={() => { setShareAt(currentTime()); setShareOpen(true); }}>Share</Pill>
       <Pill icon="save" onClick={requireLogin(() => setSaveOpen(true))}>Save</Pill>
       {!v.is_owner && (
         <Menu width={200} trigger={({ toggle }) => <IconButton icon="more" label="More actions" size={36} className="bg-chip hover:bg-chip-hover shrink-0" onClick={toggle} />}
@@ -40,7 +44,7 @@ function Actions({ v, setV, time }) {
       )}
       <ReportDialog open={reportOpen} onClose={() => setReportOpen(false)} videoId={v.id} />
       <SaveDialog open={saveOpen} onClose={() => setSaveOpen(false)} videoId={v.id} />
-      <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} url={`${location.origin}/watch?v=${v.id}`} title={v.title} startAt={time} />
+      <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} url={`${location.origin}/watch?v=${v.id}`} title={v.title} startAt={shareAt} />
     </div>
   );
 }
@@ -189,6 +193,32 @@ function AgeGate({ body, onVerified }) {
   );
 }
 
+/** Chapters panel: every chapter with its frame and start time; the one playing is highlighted. Click to jump. */
+function ChaptersPanel({ v, onSeek, onClose, panelRef }) {
+  const [now, setNow] = useState(0);
+  useEffect(() => { const t = setInterval(() => setNow(videoElement()?.currentTime || 0), 500); return () => clearInterval(t); }, []);
+  const cur = chapterAt(v.chapters, now);
+  return (
+    <div ref={panelRef} className="rounded-xl border border-line overflow-hidden mb-4" data-chapters-panel>
+      <div className="flex items-center justify-between pl-4 pr-1 py-2 border-b border-line">
+        <span className="font-bold">Chapters</span>
+        {onClose && <IconButton icon="close" label="Close chapters" size={36} onClick={onClose} />}
+      </div>
+      <div className="max-h-[420px] overflow-y-auto scroll-thin py-1">
+        {v.chapters.map((c, i) => (
+          <button key={c.start} type="button" onClick={() => onSeek(c.start)} data-chapter={i} aria-current={i === cur}
+            className={`w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-hover ${i === cur ? 'bg-chip' : ''}`}>
+            {v.storyboard
+              ? <span className="shrink-0 rounded overflow-hidden" style={{ width: 88, height: Math.round((88 * v.storyboard.h) / v.storyboard.w) }}><span className="block origin-top-left" style={{ transform: `scale(${88 / v.storyboard.w})` }}><StoryboardFrame sb={v.storyboard} t={c.start + 1} /></span></span>
+              : <span className="w-[88px] aspect-video rounded bg-chip shrink-0 grid place-items-center text-fg2"><Icon name="play" size={20} /></span>}
+            <span className="min-w-0"><span className="block text-sm font-medium line-clamp-2">{c.title}</span><span className="text-xs text-accent tabular-nums">{fmtDur(c.start)}</span></span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PlaylistPanel({ list, current }) {
   const pl = useFetch(`/playlists/${list}`);
   const ref = useRef(null);
@@ -212,7 +242,7 @@ export default function Watch() {
   const [params] = useSearchParams();
   const id = params.get('v');
   const list = params.get('list');
-  const tParam = Number(params.get('t')) || 0;
+  const tParam = parseT(params.get('t'));
   const nav = useNavigate();
   const { me } = useApp();
   const { data, loading, error, setData: setV, reload } = useFetch(id ? `/videos/${id}` : null);
@@ -230,29 +260,45 @@ export default function Watch() {
   useEffect(() => { window.scrollTo(0, 0); }, [id]);
   useLiveStats(v?.id, v?.status === 'ready', setV);
 
+  // Up next: the next video in the playlist, else the top related video (with what the countdown card shows).
+  const brief = (x) => x && { id: x.id, title: x.title, thumb: x.thumb, duration: x.duration, channel: x.channel };
   const nextVideo = useMemo(() => {
     if (plData.data) {
       const i = plData.data.items.findIndex((x) => x.id === id);
       const n = plData.data.items[i + 1];
-      if (n) return { id: n.id, list };
+      if (n) return { ...brief(n), list };
     }
     const r = related.data?.[0];
-    return r ? { id: r.id } : null;
+    return r ? brief(r) : null;
   }, [plData.data, related.data, id, list]);
+  const prevVideo = useMemo(() => {
+    const i = plData.data?.items.findIndex((x) => x.id === id) ?? -1;
+    return i > 0 ? { id: plData.data.items[i - 1].id, list } : null;
+  }, [plData.data, id, list]);
+  const suggestions = useMemo(() => (related.data || []).slice(0, 4).map(brief), [related.data]);
 
   const goNext = useCallback(() => { if (nextVideo) nav(`/watch?v=${nextVideo.id}${nextVideo.list ? `&list=${nextVideo.list}` : ''}`); }, [nextVideo, nav]);
+  const goPrev = useCallback(() => { if (prevVideo) nav(`/watch?v=${prevVideo.id}&list=${prevVideo.list}`); }, [prevVideo, nav]);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const chaptersRef = useRef(null);
+  useEffect(() => setChaptersOpen(false), [id]);
+  const openChapters = useCallback(() => { setChaptersOpen(true); setTimeout(() => chaptersRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50); }, []);
 
   const ready = v?.status === 'ready' && v.id === id;
-  const resumeAt = v ? (tParam || (v.me.resume_at > 10 && v.me.resume_at < v.duration - 15 ? v.me.resume_at : 0)) : 0;
+  // ?t= wins; otherwise pick up where the viewer stopped (the server knows for signed-in viewers, this browser otherwise).
+  // (The video says whether the viewer is signed in, so this never waits on, or races, loading the account.)
+  const resumeFrom = v ? resumePoint(v.me.signed_in ? v.me.resume_at : localResume(v.id), v.duration) : 0;
+  const resumeAt = tParam || resumeFrom;
   // The app's shared player plays this video on top of the placeholder below; leaving the page keeps it going
-  // in the mini player. (Progress saving and view counting happen in the shared player.)
+  // in the mini player. (Progress saving and view counting happen in the shared player; the end screen in the player.)
   const handlers = useMemo(() => ({
-    onProgress: (t) => setTime(t), onEnded: () => { if (autoplay) goNext(); }, onNext: nextVideo ? goNext : undefined,
+    onProgress: (t) => setTime(t), onNext: nextVideo ? goNext : undefined, onPrev: prevVideo ? goPrev : undefined,
+    nextVideo, suggestions, autoplay, onAutoplay: setAutoplay, onChapters: v?.chapters ? openChapters : undefined,
     theater, onTheater: () => setTheater((x) => !x),
-  }), [autoplay, goNext, nextVideo, theater]);
+  }), [autoplay, goNext, goPrev, nextVideo, prevVideo, suggestions, theater, openChapters, v?.chapters]);
   useEffect(() => {
     if (!slot || !ready) return undefined;
-    playVideo(v, { startAt: resumeAt });
+    playVideo(v, { startAt: resumeAt, resumed: !tParam && resumeFrom > 0 });
     attach(slot, handlers, { next: nextVideo, list, autoplay });
     return () => detach(slot);
   }, [slot, ready, v?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -275,8 +321,10 @@ export default function Watch() {
     </div>
   );
 
-  const side = (
+  // The side column is rendered twice (under the video on small screens, beside it on large ones).
+  const side = (wide) => (
     <>
+      {wide && v.chapters && chaptersOpen && <ChaptersPanel v={v} onSeek={seek} panelRef={chaptersRef} onClose={() => setChaptersOpen(false)} />}
       {list && <PlaylistPanel list={list} current={v.id} />}
       <div className="flex items-center justify-between mb-3">
         <span className="font-medium">Up next</span>
@@ -315,14 +363,20 @@ export default function Watch() {
                     <SubscribeButton channel={v.channel} onChange={(r) => setV((x) => ({ ...x, channel: { ...x.channel, subscribed: r.subscribed, subscribers: r.subscribers } }))} />
                   </div>}
               </div>
-              <Actions v={v} setV={setV} time={time} />
+              <Actions v={v} setV={setV} />
             </div>
             <Description v={v} onSeek={seek} />
-            <div className="lg:hidden mt-6">{side}</div>
+            {v.chapters && !chaptersOpen && (
+              <button type="button" onClick={openChapters} className="hidden lg:flex w-full items-center justify-between mt-3 rounded-xl bg-chip hover:bg-chip-hover px-4 h-12 text-sm" data-open-chapters>
+                <span className="font-medium">Chapters <span className="text-fg2 font-normal">· {v.chapters.length}</span></span><span className="text-accent font-medium">View all</span>
+              </button>
+            )}
+            {v.chapters && <div className="lg:hidden mt-4"><ChaptersPanel v={v} onSeek={seek} /></div>}
+            <div className="lg:hidden mt-6">{side(false)}</div>
             <Comments video={v} onSeek={seek} />
           </div>
         </div>
-        <aside className="hidden lg:block w-[402px] shrink-0">{side}</aside>
+        <aside className="hidden lg:block w-[402px] shrink-0">{side(true)}</aside>
       </div>
     </div>
   );

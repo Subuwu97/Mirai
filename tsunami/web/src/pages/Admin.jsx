@@ -492,7 +492,7 @@ function Comments() {
 
 const AUDIT_TEXT = { role_grant: 'gave a role to', role_remove: 'removed the role of', age_restrict: 'age-restricted', age_clear: 'cleared the age restriction on', age_keep: 'kept the age restriction on',
   age_ok: 'reviewed (no restriction)', video_remove: 'took down', video_restore: 'restored', video_delete: 'deleted', comment_hide: 'hid a comment by', comment_restore: 'restored a comment by',
-  comment_delete: 'deleted a comment by', channel_suspend: 'suspended', channel_reinstate: 'reinstated', settings: 'changed', job_scan: 'started', job_enhance: 'started', job_subtitles: 'ran' };
+  comment_delete: 'deleted a comment by', channel_suspend: 'suspended', channel_reinstate: 'reinstated', settings: 'changed', job_scan: 'started', job_enhance: 'started', job_subtitles: 'ran', job_storyboard: 'started' };
 
 function Roles() {
   const { notify, me } = useApp();
@@ -601,6 +601,11 @@ function Settings() {
         <h2 className="font-medium">Embedded subtitles</h2>
         <p className="text-xs text-fg2">New uploads get the text subtitles inside their file (SRT, ASS, MP4 text, WebVTT) as captions. Older videos whose original upload is kept can be checked again.</p>
         <Button variant="tonal" onClick={() => job('subtitles', {})}>Check existing videos for subtitles</Button>
+      </section>
+      <section className="rounded-xl border border-line p-5 space-y-3">
+        <h2 className="font-medium">Seek-bar previews</h2>
+        <p className="text-xs text-fg2">New videos get small preview frames (one every 5 seconds) shown when viewers hover or drag along the seek bar. Older videos can get them too; they’re made from the stored video, one at a time in the background.</p>
+        <Button variant="tonal" onClick={() => job('storyboard', {})}>Make seek-bar previews for existing videos</Button>
       </section>
     </div>
   );

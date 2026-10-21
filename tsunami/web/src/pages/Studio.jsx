@@ -7,6 +7,7 @@ import { useApp, useFetch } from '../lib/app.jsx';
 import { compact, fullDate, duration, timeAgo } from '../lib/format.js';
 import Subtitles from '../components/Subtitles.jsx';
 import Memberships from './StudioMemberships.jsx';
+import { chaptersFromDescription, validChapters, parseTime } from '../../../../shared/chapters.js';
 
 const NAV = [['', 'Dashboard', 'dashboard'], ['content', 'Content', 'content'], ['memberships', 'Memberships', 'star'], ['customize', 'Customization', 'brush'], ['live', 'Go live', 'live']];
 
@@ -91,6 +92,51 @@ function MusicEditor({ music, onChange, videoId, canRecognize, ready }) {
   );
 }
 
+/**
+ * Chapters: found in the description (YouTube's rules: 0:00 first, at least 3, each 10 seconds or longer), or set here.
+ * value: null = from the description, or [{ time: '1:23', title }] being edited.
+ */
+function ChaptersEditor({ value, onChange, description, duration }) {
+  const fromDesc = chaptersFromDescription(description, duration);
+  const parsed = value && value.map((c) => ({ start: parseTime(c.time), title: c.title }));
+  const ok = parsed && !parsed.some((c) => Number.isNaN(c.start)) && validChapters(parsed, duration);
+  const set = (i, k, x) => onChange(value.map((c, j) => (j === i ? { ...c, [k]: x } : c)));
+  const asRows = (list) => list.map((c) => ({ time: fmtTime(c.start), title: c.title }));
+  return (
+    <div data-chapters-editor>
+      <h4 className="font-medium flex items-center gap-2"><Icon name="menu" size={20} />Chapters</h4>
+      {!value ? (
+        <>
+          <p className="text-xs text-fg2 mb-2">Add timestamps to the description to split the video into chapters, for example “0:00 Intro”. The first must be 0:00, you need at least 3, and each must be at least 10 seconds long.</p>
+          {fromDesc
+            ? <ol className="text-sm space-y-0.5 mb-1">{fromDesc.map((c) => <li key={c.start}><span className="tabular-nums text-accent mr-2">{fmtTime(c.start)}</span>{c.title}</li>)}</ol>
+            : <p className="text-sm text-fg2">No chapters in the description.</p>}
+          <Button variant="text" className="-ml-3" onClick={() => onChange(asRows(fromDesc || [{ start: 0, title: 'Intro' }, { start: Math.min(30, Math.floor(duration / 3)), title: '' }, { start: Math.min(60, Math.floor((2 * duration) / 3)), title: '' }]))}><Icon name="edit" size={20} />Edit chapters here</Button>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-fg2 mb-2">These replace any chapters in the description.</p>
+          <div className="space-y-2">
+            {value.map((c, i) => (
+              <div key={i} className="grid grid-cols-[80px_1fr_auto] gap-2 items-center">
+                <input value={c.time} onChange={(e) => set(i, 'time', e.target.value)} placeholder="0:00" aria-label={`Chapter ${i + 1} start`} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent tabular-nums" />
+                <input value={c.title} onChange={(e) => set(i, 'title', e.target.value)} placeholder="Chapter title" maxLength={100} aria-label={`Chapter ${i + 1} title`} className="h-9 rounded-lg border border-line bg-transparent px-2 text-sm outline-none focus:border-accent min-w-0" />
+                <IconButton icon="close" label="Remove chapter" size={32} iconSize={18} onClick={() => onChange(value.filter((_, j) => j !== i))} />
+              </div>
+            ))}
+          </div>
+          {!ok && <p className="text-xs text-red-500 mt-2" data-chapters-error>Chapters need to start at 0:00, have at least 3 with a title each, go in order, and be at least 10 seconds long.</p>}
+          <div className="flex flex-wrap gap-2 -ml-3 mt-1">
+            <Button variant="text" onClick={() => onChange([...value, { time: '', title: '' }])}><Icon name="add" size={20} />Add chapter</Button>
+            <Button variant="text" onClick={() => onChange(null)}>Use the description instead</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+const fmtTime = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}`) + `:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
 const AGE_BY = { auto: 'the automatic check', moderator: 'a moderator', creator: 'you' };
 
 /**
@@ -129,7 +175,7 @@ function EditVideo({ v, onClose, onSaved, categories }) {
   const { notify, cfg } = useApp();
   const tiers = useFetch('/studio/memberships');
   const [f, setF] = useState({ title: v.title, description: v.description, category: v.category, visibility: v.visibility, is_short: v.is_short,
-    members_tier: v.members_tier || 1, age_restricted: !!v.age?.restricted && v.age?.source === 'creator', music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
+    members_tier: v.members_tier || 1, chapters: v.custom_chapters ? v.custom_chapters.map((c) => ({ time: fmtTime(c.start), title: c.title })) : null, age_restricted: !!v.age?.restricted && v.age?.source === 'creator', music: (v.music || []).map((m) => ({ title: m.title, artist: m.artist, album: m.album, year: m.year })) });
   const [thumb, setThumb] = useState(v.thumb);
   const ref = useRef(null);
   const set = (k) => (x) => setF((s) => ({ ...s, [k]: x }));
@@ -137,6 +183,8 @@ function EditVideo({ v, onClose, onSaved, categories }) {
     // A restriction from the check or a moderator isn't the creator's to change, so only send their own choice.
     const body = { ...f };
     if (v.age?.restricted && v.age.source !== 'creator') delete body.age_restricted;
+    body.chapters = f.chapters && f.chapters.filter((c) => c.time || c.title).map((c) => ({ start: parseTime(c.time), title: c.title }));
+    if (!f.chapters && !v.custom_chapters) delete body.chapters; // unchanged: still from the description
     try { onSaved(await api.patch(`/videos/${v.id}`, body)); onClose(); } catch (e) { notify(e.message); }
   };
   const activeTiers = (tiers.data?.tiers || []).filter((t) => t.active);
@@ -159,6 +207,7 @@ function EditVideo({ v, onClose, onSaved, categories }) {
               options={activeTiers.map((t) => ({ value: String(t.position), label: t.position === 1 ? `All members (${t.name} and up)` : `${t.name} and higher levels` }))} />
           )}
           {!activeTiers.length && tiers.data && <p className="text-xs text-fg2 -mt-2">Want members-only videos? <Link to="/studio/memberships" className="text-accent">Set up memberships</Link>.</p>}
+          <ChaptersEditor value={f.chapters} onChange={set('chapters')} description={f.description} duration={v.duration} />
           <AgeSection v={v} value={f.age_restricted} onChange={set('age_restricted')} onUpdated={onSaved} />
           <MusicEditor music={f.music} onChange={set('music')} videoId={v.id} canRecognize={!!cfg.musicRecognition} ready={v.status === 'ready'} />
           <Subtitles videoId={v.id} pictureSubs={v.picture_subs} canRecheck={v.has_original} />

@@ -4,6 +4,31 @@ import Player from './Player.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
 import { usePlayer, getPlayer, registerVideo, close, play, setNext } from '../lib/miniplayer.js';
+import { getPref, saveLocalResume } from '../lib/prefs.js';
+
+/**
+ * Ambient mode: a soft glow of the video's colours behind the player on the watch page. A tiny canvas samples the
+ * picture a few times a second and CSS blurs it. Off when the viewer turned it off or asked for reduced motion.
+ */
+function Ambient({ videoEl }) {
+  const canvas = useRef(null);
+  const [on, setOn] = useState(() => getPref('tsu-ambient', true) && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const f = (e) => setOn(!!e.detail && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+    window.addEventListener('tsu-ambient', f);
+    return () => window.removeEventListener('tsu-ambient', f);
+  }, []);
+  useEffect(() => {
+    if (!on || !videoEl) return undefined;
+    const ctx = canvas.current?.getContext('2d', { willReadFrequently: false });
+    const draw = () => { try { if (videoEl.readyState >= 2) ctx.drawImage(videoEl, 0, 0, 32, 18); } catch { /* not drawable yet */ } };
+    draw();
+    const t = setInterval(draw, 400);
+    return () => clearInterval(t);
+  }, [on, videoEl]);
+  if (!on) return null;
+  return <canvas ref={canvas} width={32} height={18} aria-hidden data-ambient className="absolute -inset-[4%] w-[108%] h-[108%] -z-10 pointer-events-none blur-[70px] opacity-25 dark:opacity-55 transition-opacity" />;
+}
 
 /**
  * The app's single video player. On the watch page it covers the page's placeholder (and scrolls with it);
@@ -13,7 +38,9 @@ import { usePlayer, getPlayer, registerVideo, close, play, setNext } from '../li
 export default function GlobalPlayer({ rootRef }) {
   const nav = useNavigate();
   const { me } = useApp();
-  const { video, startAt, slot, handlers, next } = usePlayer();
+  const { video, startAt, resumed, slot, handlers, next } = usePlayer();
+  const [videoEl, setVideoEl] = useState(null);
+  const onVideo = useCallback((el) => { registerVideo(el); setVideoEl(el); }, []);
   const [box, setBox] = useState(null);
   const viewed = useRef(null);
 
@@ -41,9 +68,11 @@ export default function GlobalPlayer({ rootRef }) {
     return () => document.removeEventListener('tsu-miniplayer', go);
   }, [nav]);
 
+  // Where the viewer is: on the server when signed in (it follows them to other devices), in this browser otherwise.
   const onProgress = useCallback((t, d) => {
     const v = getPlayer().video;
     if (v && me.user) api.post(`/videos/${v.id}/progress`, { t }).catch(() => {});
+    else if (v) saveLocalResume(v.id, t, d);
     getPlayer().handlers.onProgress?.(t, d);
   }, [me.user]);
 
@@ -69,11 +98,12 @@ export default function GlobalPlayer({ rootRef }) {
     } catch { /* stay on the finished video */ }
   }, []);
 
+  // On the watch page the player shows the "Up next" countdown and end screen itself; the mini player just carries on.
   const onEnded = useCallback(() => {
     const s = getPlayer();
-    if (s.slot) s.handlers.onEnded?.();
-    else if (s.autoplay) playNext();
+    if (!s.slot && s.autoplay) playNext();
   }, [playNext]);
+  const pick = useCallback((v) => nav(`/watch?v=${v.id}`), [nav]);
   const onNext = inPage ? handlers.onNext : next ? playNext : undefined;
   const expand = useCallback(() => {
     const s = getPlayer();
@@ -88,8 +118,12 @@ export default function GlobalPlayer({ rootRef }) {
 
   return (
     <div style={style} className={inPage ? 'z-20' : 'fixed z-[45] right-3 bottom-3 w-[min(400px,calc(100vw-24px))] rounded-xl overflow-hidden bg-menu shadow-[0_8px_32px_rgba(0,0,0,.45)] tsu-mini-in'}>
-      <Player key={video.id} src={video.hls} poster={video.thumb} subtitles={video.subtitles} enhanced={video.enhanced} startAt={startAt}
-        onVideo={registerVideo} onProgress={onProgress} onPlay={onPlay} onEnded={onEnded} onNext={onNext}
+      {inPage && !theater && <Ambient videoEl={videoEl} />}
+      <Player key={video.id} src={video.hls} poster={video.thumb} subtitles={video.subtitles} enhanced={video.enhanced} startAt={startAt} resumed={resumed}
+        videoId={video.id} chapters={video.chapters} storyboard={video.storyboard}
+        nextVideo={inPage ? handlers.nextVideo : undefined} suggestions={inPage ? handlers.suggestions : undefined} autoplayNext={inPage && !!handlers.autoplay}
+        onAutoplayNext={inPage ? handlers.onAutoplay : undefined} onPick={pick} onPrev={inPage ? handlers.onPrev : undefined} onChapters={inPage ? handlers.onChapters : undefined}
+        onVideo={onVideo} onProgress={onProgress} onPlay={onPlay} onEnded={onEnded} onNext={onNext}
         theater={theater} onTheater={inPage ? handlers.onTheater : undefined}
         mini={!inPage} onExpand={expand} onClose={close}
         className={inPage ? `w-full h-full ${theater ? '' : 'sm:rounded-xl'}` : 'w-full aspect-video'} />

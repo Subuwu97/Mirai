@@ -470,12 +470,19 @@ admin.patch('/settings', requireAdmin, (req, res) => {
 });
 
 /** Background jobs for videos uploaded before a feature existed. */
-admin.post('/jobs/:job(scan|enhance|subtitles)', requireAdmin, async (req, res) => {
+admin.post('/jobs/:job(scan|enhance|subtitles|storyboard)', requireAdmin, async (req, res) => {
   const job = req.params.job;
   if (job === 'scan') {
     const n = scanExisting({ force: !!req.body.all });
     audit(req, 'job_scan', 'server', 'jobs', '18+ check', `${n} video(s)`);
     return res.json({ queued: n, message: n ? `Checking ${n} video${n === 1 ? '' : 's'} in the background.` : 'Every video has been checked already.' });
+  }
+  if (job === 'storyboard') {
+    // Seek-bar previews come from the stored renditions, so the original upload isn't needed.
+    const rows = db.prepare(`SELECT id FROM videos WHERE status = 'ready' AND storyboard IS NULL AND duration > 0 ORDER BY published_at DESC`).all();
+    for (const v of rows) enqueue(v.id, 'storyboard');
+    audit(req, 'job_storyboard', 'server', 'jobs', 'Seek-bar previews', `${rows.length} video(s)`);
+    return res.json({ queued: rows.length, message: rows.length ? `Making seek-bar previews for ${rows.length} video${rows.length === 1 ? '' : 's'} in the background.` : 'Every video has seek-bar previews already.' });
   }
   const rows = db.prepare(`SELECT * FROM videos WHERE status = 'ready' ${job === 'enhance' ? 'AND enhanced IS NULL' : ''} ORDER BY published_at DESC`).all();
   let queued = 0;

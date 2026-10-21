@@ -9,6 +9,7 @@ import { requireUser, requireActiveChannel, isStaff, roleOf, ageBlock, refreshPr
 import { enqueue, videoDir, saveCustomThumb, saveImage, queueState, subtitlePath, hasOriginal, probe, extractSubtitles } from './media.js';
 import { makeBlurThumb } from './nsfw.js';
 import { setting } from './settings.js';
+import { chaptersFromDescription, validChapters } from '../../../shared/chapters.js';
 import { queueRecognition, recognitionEnabled } from './music.js';
 import { videoChanged, channelChanged, watchStats } from './stats.js';
 import { announceVideo, commentPosted, commentHearted } from './notify.js';
@@ -66,7 +67,15 @@ const pageOut = (items, p) => ({ items, next: items.length === p.limit ? p.page 
 export const getVideo = (id) => db.prepare(`${VIDEO_SELECT} WHERE v.id = ?`).get(id);
 // Owners manage a video from any of their channels (their own or a brand channel they were given).
 const isOwner = (req, v) => !!(req.user && v && v.ch_user === req.user.id);
-const cardOf = (req) => (v) => card(v, !ageBlock(req.user) || isOwner(req, v));
+// Every list shows how far a signed-in viewer got (the red bar on thumbnails); signed-out viewers' progress is kept
+// in their browser instead.
+const historyOf = db.prepare('SELECT progress FROM history WHERE user_id = ? AND video_id = ?');
+const cardOf = (req) => (v) => {
+  const c = card(v, !ageBlock(req.user) || isOwner(req, v));
+  const h = req.user && historyOf.get(req.user.id, v.id);
+  if (h?.progress > 5) c.resume_at = h.progress;
+  return c;
+};
 
 /** Membership level (tier position) the user has on a channel, or 0. */
 export function memberLevel(userId, channelId) {
@@ -197,6 +206,13 @@ function enhancedOut(req, v) {
 const ageOut = (v) => ({ restricted: !!v.age_restricted, source: v.age_source, note: v.age_note, at: v.age_at, review: v.age_review,
   review_note: v.age_review_note, scanned_at: v.nsfw_scanned_at, score: v.nsfw_score });
 const parseJson = (x) => { try { return x ? JSON.parse(x) : null; } catch { return null; } };
+/** Chapters the creator set in Studio, or else the ones in the description (YouTube's rules); null if neither. */
+export const chaptersOf = (v) => (v.chapters && validChapters(parseJson(v.chapters), v.duration)) || chaptersFromDescription(v.description, v.duration);
+/** Seek-bar preview sprites: sheet URLs are `${base}sb_001.jpg` …, frame i is at i × interval seconds. */
+function storyboardOut(v) {
+  const sb = v.status === 'ready' && parseJson(v.storyboard);
+  return sb ? { ...sb, base: `/media/videos/${v.id}/storyboard/`, vtt: `/media/videos/${v.id}/storyboard/storyboard.vtt` } : null;
+}
 
 function videoDetail(req, v) {
   const uid = req.user?.id;
@@ -210,6 +226,10 @@ function videoDetail(req, v) {
     width: v.width, height: v.height, progress: v.progress, error: isOwner(req, v) ? v.error : undefined,
     hls: v.status === 'ready' ? `/media/videos/${v.id}/hls/master.m3u8` : null,
     enhanced: enhancedOut(req, v),
+    chapters: chaptersOf(v),
+    custom_chapters: staffView ? parseJson(v.chapters) : undefined,
+    chapters_source: staffView ? (v.chapters ? 'creator' : chaptersFromDescription(v.description, v.duration) ? 'description' : null) : undefined,
+    storyboard: storyboardOut(v),
     embeddable: !v.age_restricted, // age-restricted videos are never embeddable (their media needs a verified session)
     age: staffView ? ageOut(v) : undefined,
     picture_subs: staffView ? parseJson(v.picture_subs) : undefined,
@@ -227,7 +247,7 @@ function videoDetail(req, v) {
     subtitles: db.prepare('SELECT id, lang, label, source, is_default, forced FROM video_subtitles WHERE video_id = ? ORDER BY is_default DESC, lang').all(v.id)
       .map(({ is_default: d, forced, ...t }) => ({ ...t, default: !!d, forced: !!forced, url: `/media/videos/${v.id}/subs/${t.id}.vtt` })),
     music: db.prepare('SELECT title, artist, album, year, source, at_seconds FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
-    me: { rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin, is_staff: isStaff(req.user) },
+    me: { signed_in: !!uid, rating, watch_later: !!wl, resume_at: hist?.progress || 0, is_admin: !!req.user?.is_admin, is_staff: isStaff(req.user) },
   };
 }
 
@@ -399,6 +419,12 @@ api.patch('/videos/:id', requireUser, async (req, res) => {
       db.prepare(`INSERT INTO video_music (video_id, position, title, artist, album, year, source, at_seconds) VALUES (?,?,?,?,?,?,?,?)`)
         .run(v.id, i, clean(m.title, 200), clean(m.artist, 200), clean(m.album, 200), clean(m.year, 4), old?.source || 'manual', old?.at_seconds ?? null);
     });
+  }
+  if (b.chapters !== undefined) {
+    // null = use the description again; a list must follow the same rules as description chapters.
+    const list = b.chapters === null ? null : validChapters(b.chapters, v.duration);
+    if (b.chapters !== null && !list) return res.status(400).json({ error: 'bad_chapters', message: 'Chapters need to start at 0:00, have at least 3 with a title each, and be at least 10 seconds long.' });
+    db.prepare('UPDATE videos SET chapters = ? WHERE id = ?').run(list ? JSON.stringify(list) : null, v.id);
   }
   if (b.age_restricted !== undefined) {
     const err = await creatorAge(v, !!b.age_restricted);
@@ -814,6 +840,7 @@ api.get('/studio/videos', requireUser, (req, res) => {
   res.json(rows.map((v) => ({ ...card(v), description: v.description, category: v.category, likes: v.likes, dislikes: v.dislikes, comment_count: v.comment_count,
     progress: v.progress, error: v.error, created_at: v.created_at, removed_reason: v.removed_reason, members_tier: v.members_tier,
     age: ageOut(v), picture_subs: parseJson(v.picture_subs), has_original: hasOriginal(v), enhanced: parseJson(v.enhanced) || [],
+    custom_chapters: parseJson(v.chapters), duration: v.duration, storyboard: !!v.storyboard,
     music: db.prepare('SELECT title, artist, album, year FROM video_music WHERE video_id = ? ORDER BY position').all(v.id),
     subtitles: db.prepare('SELECT id, lang, label, source FROM video_subtitles WHERE video_id = ?').all(v.id) })));
 });

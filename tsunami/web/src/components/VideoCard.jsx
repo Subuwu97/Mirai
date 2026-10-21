@@ -6,9 +6,13 @@ import { useApp } from '../lib/app.jsx';
 import Icon from './Icons.jsx';
 import { useState } from 'react';
 import SaveDialog from './SaveDialog.jsx';
+import { localResume } from '../lib/prefs.js';
 
 export function Thumb({ v, resumeAt, className = '', rounded = 'rounded-xl' }) {
-  const pct = resumeAt && v.duration ? Math.min(100, (resumeAt / v.duration) * 100) : 0;
+  const { me } = useApp();
+  // How far you got: from the server when signed in (cards carry resume_at), from this browser otherwise.
+  const at = resumeAt ?? (!me.user && v.viewers === undefined ? localResume(v.id) : 0);
+  const pct = at && v.duration ? Math.min(100, (at / v.duration) * 100) : 0;
   return (
     <div className={`relative aspect-video overflow-hidden bg-chip ${rounded} ${className}`}>
       {v.thumb
@@ -19,7 +23,7 @@ export function Thumb({ v, resumeAt, className = '', rounded = 'rounded-xl' }) {
         : v.duration > 0 && <span className="absolute right-1.5 bottom-1.5 rounded bg-black/80 text-white text-xs font-medium px-1 py-px">{duration(v.duration)}</span>}
       {v.members_only && <span className="absolute left-1.5 bottom-1.5 flex items-center gap-1 rounded bg-[#2ba640] text-white text-[11px] font-medium px-1.5 py-0.5"><Icon name="star" size={12} />Members only</span>}
       {v.status === 'processing' && <span className="absolute inset-0 grid place-items-center bg-black/60 text-white text-sm">Processing…</span>}
-      {pct > 0 && <span className="absolute left-0 bottom-0 h-1 bg-white/40 w-full"><span className="block h-full bg-accent" style={{ width: `${pct}%` }} /></span>}
+      {pct > 0 && <span className="absolute left-0 bottom-0 h-1 bg-white/40 w-full" data-watched={Math.round(pct)}><span className="block h-full bg-accent" style={{ width: `${pct}%` }} /></span>}
     </div>
   );
 }

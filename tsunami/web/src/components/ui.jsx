@@ -82,7 +82,7 @@ export function Modal({ open, onClose, title, children, width = 520, footer, cla
   }, [open, onClose]);
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
+    <div data-modal className="fixed inset-0 z-[100] grid place-items-center bg-black/50 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={`bg-menu text-fg rounded-2xl shadow-2xl w-full max-h-[92vh] flex flex-col ${className}`} style={{ maxWidth: width }}>
         {title !== undefined && (
           <div className="flex items-center justify-between pl-6 pr-3 pt-4 pb-2">

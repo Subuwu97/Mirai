@@ -65,3 +65,11 @@ video::cue { background: rgba(8,8,8,.75); color: #fff; font-family: "Roboto", Ar
 /* Mini player slides in from the corner */
 @keyframes tsu-mini-in { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: none; } }
 .tsu-mini-in { animation: tsu-mini-in .18s ease-out; }
+
+/* Player captions (drawn by Player.jsx so viewers can style them; variables from PlayerParts cueVars) */
+.tsu-cues { position: absolute; left: 4%; right: 4%; display: flex; flex-direction: column; align-items: center; gap: .15em; pointer-events: none; text-align: center; z-index: 5; }
+.tsu-cue { display: inline-block; white-space: pre-line; padding: .05em .35em; line-height: 1.35; border-radius: 2px;
+  color: var(--cc-color); background: var(--cc-bg); font-family: var(--cc-font); font-size: var(--cc-size); text-shadow: var(--cc-edge); font-variant: var(--cc-variant); }
+/* Double-tap to seek */
+@keyframes tsu-ripple { from { opacity: .9; } to { opacity: 0; } }
+.tsu-ripple { animation: tsu-ripple .75s ease-out forwards; }

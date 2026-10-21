@@ -270,6 +270,8 @@ addColumn('video_subtitles', 'is_default', 'INTEGER NOT NULL DEFAULT 0'); // the
 addColumn('video_subtitles', 'forced', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('video_subtitles', 'stream_index', 'INTEGER');              // embedded: which subtitle stream of the original it came from
 addColumn('comments', 'hidden', 'INTEGER NOT NULL DEFAULT 0');        // hidden by a moderator (kept, so it can be restored)
+addColumn('videos', 'chapters', 'TEXT');                              // JSON [{start, title}] the creator set in Studio; NULL = from the description
+addColumn('videos', 'storyboard', 'TEXT');                            // JSON seek-bar preview sprites: {interval, w, h, cols, rows, count, v}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS settings (

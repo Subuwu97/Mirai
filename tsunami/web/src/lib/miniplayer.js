@@ -5,8 +5,9 @@ import { useSyncExternalStore } from 'react';
 let state = {
   video: null,     // the video being played: { id, hls, thumb, subtitles, title, channel, duration, ... }
   startAt: 0,      // where playback started (only used when the video first loads)
+  resumed: false,  // startAt is where the viewer stopped last time ("Start over" shows)
   slot: null,      // the watch page's placeholder element while that page shows this video
-  handlers: {},    // from the watch page: onEnded, onNext, onProgress, theater, onTheater
+  handlers: {},    // from the watch page: onNext, onPrev, onProgress, theater, onTheater, onChapters, nextVideo, suggestions, autoplay, onAutoplay
   next: null,      // what to play after this one when the mini player is on its own: { id, list }
   autoplay: true,
 };
@@ -20,9 +21,9 @@ export const registerVideo = (el) => { videoEl = el; };
 export const videoElement = () => videoEl;
 
 /** The watch page asks to play a video. The same video keeps playing where it is (coming back from the mini player). */
-export function play(video, { startAt = 0 } = {}) {
+export function play(video, { startAt = 0, resumed = false } = {}) {
   if (state.video?.id === video.id) { set({ video: { ...state.video, ...video } }); return; }
-  set({ video, startAt });
+  set({ video, startAt, resumed });
 }
 let leaving = null;
 /** The watch page shows its placeholder; the player sits on top of it. */
@@ -42,6 +43,6 @@ export function detach(slot) {
   });
 }
 export const setNext = (next) => set({ next });
-export function close() { videoEl?.pause(); set({ video: null, slot: null, handlers: {}, next: null, startAt: 0 }); }
+export function close() { videoEl?.pause(); set({ video: null, slot: null, handlers: {}, next: null, startAt: 0, resumed: false }); }
 export function seek(seconds) { if (videoEl) { videoEl.currentTime = seconds; videoEl.play().catch(() => {}); } }
 export const currentTime = () => videoEl?.currentTime || 0;

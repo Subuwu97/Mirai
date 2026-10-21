@@ -207,8 +207,8 @@ async function transcode(video) {
     fs.mkdirSync(out, { recursive: true });
     return run(config.ffmpeg, hlsArgs(src, out, meta, rs, p), { onStdout: progress(video.id, meta.duration) });
   });
-  // A fresh encode replaced the folder, so an enhanced copy (if any) has to be made again.
-  db.prepare('UPDATE videos SET enhanced = NULL WHERE id = ?').run(video.id);
+  // A fresh encode replaced the folder, so an enhanced copy and the seek-bar previews (if any) have to be made again.
+  db.prepare('UPDATE videos SET enhanced = NULL, storyboard = NULL WHERE id = ?').run(video.id);
   finish(video, dir, meta);
 }
 
@@ -228,6 +228,65 @@ async function encodeWithFallback(videoId, encode) {
     db.prepare(`UPDATE videos SET progress = 0 WHERE id = ? AND status = 'processing'`).run(videoId);
     await encode(CPU);
   }
+}
+
+// ---------------------------------------------------------------- seek-bar previews (storyboard)
+// Small frames every 5 seconds (or spread over at most 600 frames for long videos), tiled 10×10 into JPEG sprite
+// sheets at hls/../storyboard/sb_000.jpg, with a WebVTT map (storyboard.vtt, "sb_000.jpg#xywh=x,y,w,h") for players
+// that read one. Made from the smallest stored rendition, so it's quick and light on the CPU.
+export const STORYBOARD = { width: 160, cols: 10, rows: 10, maxFrames: 600 };
+
+/** The smallest stored rendition (lowest bandwidth in master.m3u8), or null before there's HLS. */
+export function smallestRendition(videoId) {
+  const hls = path.join(videoDir(videoId), 'hls');
+  try {
+    const lines = fs.readFileSync(path.join(hls, 'master.m3u8'), 'utf8').split('\n');
+    let best = null;
+    lines.forEach((l, i) => {
+      const bw = Number(/BANDWIDTH=(\d+)/.exec(l)?.[1]);
+      if (bw && lines[i + 1] && (!best || bw < best.bw)) best = { bw, file: lines[i + 1].trim() };
+    });
+    return best && fs.existsSync(path.join(hls, best.file)) ? path.join(hls, best.file) : null;
+  } catch { return null; }
+}
+
+const vttTime = (s) => new Date(Math.max(0, s) * 1000).toISOString().slice(11, 23);
+
+export async function makeStoryboard(video) {
+  if (video.status !== 'ready' || !video.duration) return;
+  const src = smallestRendition(video.id) || (hasOriginal(video) ? path.join(videoDir(video.id), video.source) : null);
+  if (!src) return;
+  const { width, cols, rows, maxFrames } = STORYBOARD;
+  const interval = Math.max(5, Math.ceil(video.duration / maxFrames));
+  const vertical = video.height > video.width;
+  // Landscape frames are 160 wide; vertical ones 160 tall. Even sizes for the encoder.
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  const w = vertical ? even((width * video.width) / video.height) : width;
+  const h = vertical ? width : even((width * (video.height || 9)) / (video.width || 16));
+  const dir = path.join(videoDir(video.id), 'storyboard');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  // Frames first (so the count is exactly what ffmpeg made), then tiled into sheets.
+  const frames = path.join(dir, 'frames');
+  fs.mkdirSync(frames);
+  await run(config.ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-threads', '1', '-i', src, '-an', '-sn',
+    '-vf', `fps=1/${interval},scale=${w}:${h}`, '-q:v', '4', '-threads', '1', path.join(frames, 'f_%05d.jpg')], { timeout: 20 * 60e3 });
+  const count = fs.readdirSync(frames).filter((f) => f.endsWith('.jpg')).length;
+  if (!count) throw new Error('No frames for the seek-bar previews');
+  const sheetRows = count <= cols * rows ? Math.ceil(count / cols) : rows; // one sheet: only as tall as it needs to be
+  await run(config.ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-framerate', '1', '-i', path.join(frames, 'f_%05d.jpg'),
+    '-vf', `tile=${cols}x${sheetRows}`, '-q:v', '5', path.join(dir, 'sb_%03d.jpg')]);
+  fs.rmSync(frames, { recursive: true, force: true });
+  const per = cols * sheetRows;
+  const cues = ['WEBVTT', ''];
+  for (let i = 0; i < count; i++) {
+    const sheet = Math.floor(i / per);
+    const k = i % per;
+    cues.push(`${vttTime(i * interval)} --> ${vttTime(Math.min(video.duration, (i + 1) * interval))}`,
+      `sb_${String(sheet + 1).padStart(3, '0')}.jpg#xywh=${(k % cols) * w},${Math.floor(k / cols) * h},${w},${h}`, '');
+  }
+  fs.writeFileSync(path.join(dir, 'storyboard.vtt'), cues.join('\n'));
+  db.prepare('UPDATE videos SET storyboard = ? WHERE id = ?').run(JSON.stringify({ interval, w, h, cols, rows: sheetRows, count, v: now() }), video.id);
 }
 
 // ---------------------------------------------------------------- enhanced bitrate
@@ -279,6 +338,7 @@ function finish(video, dir, meta) {
   // In the background, never holding up publishing: "Music in this video", the 18+ check, and the enhanced copy.
   queueRecognition(video.id);
   queueScan(video.id);
+  enqueue(video.id, 'storyboard');
   if (meta.hasVideo && enhancedFor(meta.width, meta.height).length && setting('enhanced_enabled')) enqueue(video.id, 'enhance');
 }
 
@@ -301,16 +361,17 @@ export async function saveImage(tmpFile, destRel, maxWidth) {
 }
 
 // ---------------------------------------------------------------- job queue
-// Jobs: 'transcode' (an upload, publishes it) and 'enhance' (the enhanced-bitrate copy, after it's out).
-// Transcodes go first, so a backlog of enhanced copies never delays new uploads.
+// Jobs: 'transcode' (an upload, publishes it), 'storyboard' (seek-bar previews) and 'enhance' (the enhanced-bitrate
+// copy), the last two after it's out. Transcodes go first, then previews, so a backlog never delays new uploads.
 const queue = [];
 let active = 0;
 const running = new Set();
 
 export function enqueue(videoId, kind = 'transcode') {
   if (queue.some((j) => j.id === videoId && j.kind === kind) || running.has(`${kind}:${videoId}`)) return;
-  const firstEnhance = queue.findIndex((j) => j.kind !== 'transcode');
-  if (kind === 'transcode' && firstEnhance >= 0) queue.splice(firstEnhance, 0, { id: videoId, kind });
+  const rank = { transcode: 0, storyboard: 1, enhance: 2 };
+  const before = queue.findIndex((j) => rank[j.kind] > rank[kind]);
+  if (before >= 0) queue.splice(before, 0, { id: videoId, kind });
   else queue.push({ id: videoId, kind });
   pump();
 }
@@ -323,9 +384,10 @@ function pump() {
     active++;
     running.add(`${kind}:${id}`);
     const t0 = Date.now();
-    console.log(`[transcode] ${id} "${video.title}" ${kind === 'enhance' ? 'enhanced bitrate ' : ''}started`);
-    (kind === 'enhance' ? enhance(video) : transcode(video))
-      .then(() => console.log(`[transcode] ${id} ${kind === 'enhance' ? 'enhanced bitrate ' : ''}done in ${((Date.now() - t0) / 1000).toFixed(1)}s`))
+    const what = { enhance: 'enhanced bitrate ', storyboard: 'seek previews ' }[kind] || '';
+    if (kind !== 'storyboard') console.log(`[transcode] ${id} "${video.title}" ${what}started`);
+    ({ enhance, storyboard: makeStoryboard }[kind] || transcode)(video)
+      .then(() => console.log(`[transcode] ${id} ${what}done in ${((Date.now() - t0) / 1000).toFixed(1)}s`))
       .catch((e) => {
         console.error(`[transcode] ${id} ${kind} failed:`, e.message);
         if (kind === 'transcode') db.prepare(`UPDATE videos SET status = 'failed', error = ? WHERE id = ?`).run(e.message.slice(0, 500), id);

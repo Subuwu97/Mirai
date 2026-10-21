@@ -4,7 +4,7 @@ import { Avatar, Button, Menu, IconButton, Modal } from './ui.jsx';
 import Icon from './Icons.jsx';
 import { api } from '../lib/api.js';
 import { useApp } from '../lib/app.jsx';
-import { compact, timeAgo, linkify } from '../lib/format.js';
+import { compact, timeAgo, linkify, duration as fmtDuration } from '../lib/format.js';
 import { MemberBadge } from './Membership.jsx';
 
 export function SubscribeButton({ channel, onChange, className = '' }) {
@@ -236,7 +236,7 @@ export function ShareDialog({ open, onClose, url, title, startAt }) {
       </div>
       {startAt > 0 && (
         <label className="flex items-center gap-3 mt-4 text-sm"><input type="checkbox" checked={withTime} onChange={(e) => setWithTime(e.target.checked)} className="w-4 h-4" />
-          Start at {new Date(startAt * 1000).toISOString().substr(startAt >= 3600 ? 11 : 14, startAt >= 3600 ? 8 : 5)}</label>
+          Start at {fmtDuration(startAt)}</label>
       )}
     </Modal>
   );
