@@ -337,6 +337,8 @@ function finish(video, dir, meta) {
   announceVideo(video.id);
   // In the background, never holding up publishing: "Music in this video", the 18+ check, and the enhanced copy.
   queueRecognition(video.id);
+  // Until the 18+ check has run, the new video is treated as age-restricted, so it's never briefly public.
+  if (setting('nsfw_enabled')) db.prepare('UPDATE videos SET nsfw_pending = 1 WHERE id = ?').run(video.id);
   queueScan(video.id);
   enqueue(video.id, 'storyboard');
   if (meta.hasVideo && enhancedFor(meta.width, meta.height).length && setting('enhanced_enabled')) enqueue(video.id, 'enhance');

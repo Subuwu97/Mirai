@@ -101,7 +101,7 @@ export async function makeBlurThumb(videoId) {
  */
 export async function scan(videoId, { force = false } = {}) {
   const v = db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId);
-  if (!v || v.status !== 'ready' || (v.nsfw_scanned_at && !force)) return null;
+  if (!v || v.status !== 'ready' || (v.nsfw_scanned_at && !force)) { if (v?.nsfw_pending) db.prepare('UPDATE videos SET nsfw_pending = 0 WHERE id = ?').run(videoId); return null; }
   const src = sampleSource(v);
   if (!src) throw new Error('No stored video to sample');
   const tmp = path.join(MEDIA_DIR, 'tmp', `nsfw-${videoId}-${process.pid}.rgb`);
@@ -134,7 +134,7 @@ export async function scan(videoId, { force = false } = {}) {
     db.prepare(`UPDATE videos SET age_review = 'borderline', age_review_at = ? WHERE id = ?`).run(now(), videoId);
   }
   if (cur.age_restricted) await makeBlurThumb(videoId); // e.g. a new thumbnail on a restricted video
-  db.prepare('UPDATE videos SET nsfw_score = ?, nsfw_scanned_at = ?, nsfw_error = NULL WHERE id = ?').run(score, now(), videoId); // last: "checked" means fully applied
+  db.prepare('UPDATE videos SET nsfw_score = ?, nsfw_scanned_at = ?, nsfw_error = NULL, nsfw_pending = 0 WHERE id = ?').run(score, now(), videoId); // last: "checked" means fully applied
   return { frames: results.length, score, hits, verdict };
 }
 
@@ -142,11 +142,12 @@ let chain = Promise.resolve();
 let waiting = 0;
 /** Queue a scan (one at a time). Does nothing when 18+ detection is off in the admin settings. */
 export function queueScan(videoId, opts = {}) {
-  if (!setting('nsfw_enabled') && !opts.manual) return Promise.resolve(null);
+  if (!setting('nsfw_enabled') && !opts.manual) { db.prepare('UPDATE videos SET nsfw_pending = 0 WHERE id = ?').run(videoId); return Promise.resolve(null); }
   waiting++;
   const p = chain.then(() => scan(videoId, opts)).catch((e) => {
     console.warn(`[nsfw] ${videoId}: ${e.message}`);
-    db.prepare('UPDATE videos SET nsfw_error = ? WHERE id = ?').run(e.message.slice(0, 300), videoId);
+    // A check that can't run doesn't hide the video for ever: it shows as failed in the admin panel instead.
+    db.prepare('UPDATE videos SET nsfw_error = ?, nsfw_pending = 0 WHERE id = ?').run(e.message.slice(0, 300), videoId);
     return null;
   }).finally(() => { waiting--; });
   chain = p.then(() => {}, () => {});

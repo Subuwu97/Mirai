@@ -27,9 +27,10 @@ export const PUBLIC = `v.status = 'ready' AND v.visibility = 'public' AND v.chan
 
 // Age-restricted (18+) videos are left out of every list for viewers who aren't verified 18+ (signed out, no birthday
 // in Mirai Account, or under 18): Home, Shorts, search, related, subscriptions and channel pages.
-export const listable = (req) => (ageBlock(req.user) ? `${PUBLIC} AND v.age_restricted = 0` : PUBLIC);
+export const listable = (req) => (ageBlock(req.user) ? `${PUBLIC} AND v.age_restricted = 0 AND v.nsfw_pending = 0` : PUBLIC);
 /** Can this viewer watch this age-restricted video? Its owner and staff always can. */
-const ageOk = (req, v) => !v?.age_restricted || !ageBlock(req.user) || isOwner(req, v);
+// A new upload still waiting for its 18+ check (nsfw_pending) counts as restricted until the check has run.
+const ageOk = (req, v) => !(v?.age_restricted || v?.nsfw_pending) || !ageBlock(req.user) || isOwner(req, v);
 
 const channelBrief = (r) => ({ id: r.channel_id, handle: r.ch_handle, name: r.ch_name, avatar: r.ch_avatar });
 export const blurThumb = (v) => `/media/videos/${v.id}/thumb-blur.jpg?v=${v.age_at || 0}`;
@@ -85,7 +86,7 @@ export function memberLevel(userId, channelId) {
 function channelSuspended(channelId) { return db.prepare(`SELECT 1 FROM channels WHERE id = ? AND status = 'suspended'`).get(channelId); }
 
 /** true, false, or 'members' (a members-only video the viewer hasn't joined for). Age-restricted videos: false unless verified 18+. */
-function canView(req, v) {
+export function canView(req, v) {
   if (!v) return false;
   if (isOwner(req, v) || isStaff(req.user)) return true;
   if (v.status !== 'ready' || v.visibility === 'private' || channelSuspended(v.channel_id)) return false;
@@ -259,7 +260,7 @@ api.get('/videos/:id', (req, res) => {
     return res.status(403).json({ error: 'members_only', video: { ...card(v), description: v.description.slice(0, 300) },
       channel: { ...channelBrief(v), id: v.channel_id }, tier: v.members_tier || 1 });
   }
-  if (!ok && v && v.age_restricted && v.status === 'ready' && v.visibility !== 'private' && !channelSuspended(v.channel_id)) {
+  if (!ok && v && (v.age_restricted || v.nsfw_pending) && v.status === 'ready' && v.visibility !== 'private' && !channelSuspended(v.channel_id)) {
     // 18+: what it is (blurred thumbnail) and why it can't be watched — signed out, no birthday, or under 18.
     return res.status(403).json({ error: 'age_restricted', reason: ageBlock(req.user), accountsUrl: config.accountsUrl,
       video: { ...card(v, false), description: '' }, channel: { ...channelBrief(v), id: v.channel_id } });
@@ -631,7 +632,7 @@ api.get('/channels/:key/videos', (req, res) => {
   if (c.status === 'suspended') return res.json(pageOut([], p));
   if (tab === 'members') {
     // Members-only videos are listed for everyone (locked for non-members), like YouTube's Membership tab.
-    const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND v.status = 'ready' AND v.visibility = 'members' ${ageBlock(req.user) ? 'AND v.age_restricted = 0' : ''} ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset);
+    const rows = db.prepare(`${VIDEO_SELECT} WHERE v.channel_id = ? AND v.status = 'ready' AND v.visibility = 'members' ${ageBlock(req.user) ? 'AND v.age_restricted = 0 AND v.nsfw_pending = 0' : ''} ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(c.id, p.limit, p.offset);
     return res.json(pageOut(rows.map(cardOf(req)), p));
   }
   const filter = tab === 'shorts' ? 'v.is_short = 1' : tab === 'live' ? 'v.live_stream_id IS NOT NULL' : 'v.is_short = 0 AND v.live_stream_id IS NULL';
