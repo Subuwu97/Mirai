@@ -51,11 +51,11 @@ app.use('/media', session, (req, res, next) => {
     if (v.age_restricted && ok === false && rest === '/thumb-blur.jpg' && v.visibility !== 'private') return next();
     // Members-only videos are listed with their thumbnail; only the video itself is for members.
     if (ok === 'members' && !v.age_restricted && /^\/thumb(-custom)?\.jpg$/.test(rest)) return next();
-    if (v.age_restricted && ageBlock(req.user)) return res.status(403).json({ error: 'age_restricted', message: 'This video is age-restricted. Sign in with an account aged 18 or over.' });
+    if ((v.age_restricted || v.nsfw_pending) && ageBlock(req.user)) return res.status(403).json({ error: 'age_restricted', message: 'This video is age-restricted. Sign in with an account aged 18 or over.' });
     return res.status(404).end();
   }
   // Restricted or non-public media is never kept by a shared proxy or CDN.
-  if (v.age_restricted || v.visibility !== 'public') res.set('Cache-Control', 'private, no-store');
+  if (v.age_restricted || v.nsfw_pending || v.visibility !== 'public') res.set('Cache-Control', 'private, no-store');
   if (/^\/hls\/e\d+\//.test(rest) && !enhancedAllowed(req.user)) return res.status(403).end();
   next();
 });

@@ -264,6 +264,7 @@ addColumn('videos', 'age_review_at', 'INTEGER');
 addColumn('videos', 'nsfw_score', 'REAL');                            // highest frame score (porn + hentai), 0..1
 addColumn('videos', 'nsfw_scanned_at', 'INTEGER');
 addColumn('videos', 'nsfw_error', 'TEXT');
+addColumn('videos', 'nsfw_pending', 'INTEGER NOT NULL DEFAULT 0'); // a new upload still waiting for its 18+ check: gated like 18+
 addColumn('videos', 'enhanced', 'TEXT');                              // JSON heights with an "Enhanced bitrate" copy, e.g. [1080]
 addColumn('videos', 'picture_subs', 'TEXT');                          // JSON picture-based subtitle streams (PGS, DVD, DVB) that can't be shown
 addColumn('video_subtitles', 'is_default', 'INTEGER NOT NULL DEFAULT 0'); // the file marked it default: picked automatically
