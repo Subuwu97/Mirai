@@ -85,7 +85,7 @@ export function memberLevel(userId, channelId) {
 function channelSuspended(channelId) { return db.prepare(`SELECT 1 FROM channels WHERE id = ? AND status = 'suspended'`).get(channelId); }
 
 /** true, false, or 'members' (a members-only video the viewer hasn't joined for). Age-restricted videos: false unless verified 18+. */
-function canView(req, v) {
+export function canView(req, v) {
   if (!v) return false;
   if (isOwner(req, v) || isStaff(req.user)) return true;
   if (v.status !== 'ready' || v.visibility === 'private' || channelSuspended(v.channel_id)) return false;

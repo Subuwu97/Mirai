@@ -11,7 +11,7 @@ import { internal } from './internal.js';
 import { db } from './db.js';
 import { resumePending } from './media.js';
 import { backfillScans } from './nsfw.js';
-import { enhancedAllowed } from './api.js';
+import { enhancedAllowed, canView } from './api.js';
 import { warmUp } from './hwaccel.js';
 import { startLiveServer } from './live.js';
 
@@ -21,22 +21,42 @@ if (config.trustProxy) app.set('trust proxy', true);
 app.use(cookieParser());
 app.use(express.json({ limit: '256kb' }));
 
-// Original uploads, temp files and raw recordings are never served.
-app.use('/media', (req, res, next) => (/\/source\.[^/]*$|^\/(tmp|recordings)\//.test(req.path) ? res.status(404).end() : next()));
-// Videos an admin took down, and everything on a suspended channel, stop playing even from a saved link.
-const mediaInfo = db.prepare(`SELECT v.status, v.age_restricted, c.status AS ch_status, c.user_id FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = ?`);
-// Age-restricted videos: playlists, segments, subtitles and thumbnails only for viewers verified 18+ (and the owner);
-// everyone gets the blurred thumbnail. Enhanced-bitrate playlists follow the admin settings (off, or signed-in only).
-app.use('/media/videos/:id', session, (req, res, next) => {
-  const v = mediaInfo.get(req.params.id);
+// Every /media request is checked on its canonical path, and express.static then serves exactly that path: otherwise
+// "//videos/…", "/./videos/…" or "%2e" spellings would reach the files without passing the checks below.
+const mediaInfo = db.prepare(`SELECT v.*, c.status AS ch_status, c.user_id FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = ?`);
+app.use('/media', session, (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).end();
+  let p;
+  try { p = decodeURIComponent(req.path); } catch { return res.status(400).end(); }
+  if (p.includes('\\') || p.includes('\0')) return res.status(400).end();
+  p = path.posix.normalize(`/${p}`).replace(/\/{2,}/g, '/');
+  if (p.split('/').includes('..')) return res.status(400).end();
+  // Original uploads, temp files and raw recordings are never served.
+  if (/\/source(\.[^/]*)?$/.test(p) || /^\/(tmp|recordings)(\/|$)/.test(p)) return res.status(404).end();
+  req.url = encodeURI(p) + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+  const m = /^\/videos\/([^/]+)(\/.*)?$/.exec(p);
+  if (!m) return next();
+  const v = mediaInfo.get(m[1]);
   if (!v) return next();
+  const rest = m[2] || '/';
+  // Videos an admin took down, and everything on a suspended channel, stop playing even from a saved link.
   if (v.status === 'removed' || v.ch_status === 'suspended') return res.status(404).end();
-  if (v.age_restricted && !/^\/thumb-blur\.jpg$/.test(req.path) && ageBlock(req.user) && req.user?.id !== v.user_id) {
+  const owner = req.user?.id === v.user_id;
+  // Private and members-only videos: the same rules as the video page (owner and staff always).
+  const ok = canView(req, { ...v, ch_user: v.user_id });
+  if (!owner && ok !== true) {
     res.set('Cache-Control', 'no-store');
-    return res.status(403).json({ error: 'age_restricted', message: 'This video is age-restricted. Sign in with an account aged 18 or over.' });
+    // Age-restricted: everyone gets the blurred thumbnail; playlists, segments, subtitles and the real thumbnail only for
+    // viewers verified 18+.
+    if (v.age_restricted && ok === false && rest === '/thumb-blur.jpg' && v.visibility !== 'private') return next();
+    // Members-only videos are listed with their thumbnail; only the video itself is for members.
+    if (ok === 'members' && !v.age_restricted && /^\/thumb(-custom)?\.jpg$/.test(rest)) return next();
+    if (v.age_restricted && ageBlock(req.user)) return res.status(403).json({ error: 'age_restricted', message: 'This video is age-restricted. Sign in with an account aged 18 or over.' });
+    return res.status(404).end();
   }
-  if (v.age_restricted) res.set('Cache-Control', 'private, no-store'); // never cached by a shared proxy
-  if (/^\/hls\/e\d+\//.test(req.path) && !enhancedAllowed(req.user)) return res.status(403).end();
+  // Restricted or non-public media is never kept by a shared proxy or CDN.
+  if (v.age_restricted || v.visibility !== 'public') res.set('Cache-Control', 'private, no-store');
+  if (/^\/hls\/e\d+\//.test(rest) && !enhancedAllowed(req.user)) return res.status(403).end();
   next();
 });
 // Media: HLS playlists/segments, thumbnails, channel art.
