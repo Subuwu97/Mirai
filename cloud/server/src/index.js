@@ -13,6 +13,7 @@ import { dav } from './dav.js';
 import { internal } from './internal.js';
 import { photosApi, sharedAlbumApi, startPhotos } from './photos.js';
 import { notifier } from './notify.js';
+import { listen } from '../../../shared/listen.js'; // http and https on the same port
 
 function base() {
   const app = express();
@@ -51,7 +52,7 @@ notifier.routes(cloud, { subOf: (req) => req.user?.sub, appOf: () => 'cloud', pr
 cloud.use('/api', api);
 serveWeb(cloud, config.cloud.webDist, config.cloudName);
 
-cloud.listen(config.cloud.port, config.host, () => {
+listen(cloud, config.cloud.port, config.host, () => {
   console.log(`[cloud] ${config.cloudName} on ${config.cloud.publicUrl} (WebDAV ${config.cloud.publicUrl}/dav/) — accounts: ${config.accountsUrl}`);
 });
 
@@ -67,7 +68,7 @@ if (config.photos.enabled) {
   notifier.routes(photos, { subOf: (req) => req.user?.sub, appOf: () => 'photos', prefix: '/api' });
   photos.use('/api', photosApi);
   serveWeb(photos, config.photos.webDist, `${config.brand} Photos`);
-  photos.listen(config.photos.port, config.host, () => {
+  listen(photos, config.photos.port, config.host, () => {
     console.log(`[photos] ${config.brand} Photos on ${config.photos.publicUrl}`);
     startPhotos();
   });

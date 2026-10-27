@@ -14,6 +14,7 @@ import { backfillScans } from './nsfw.js';
 import { enhancedAllowed, canView, canWatchLive } from './api.js';
 import { warmUp } from './hwaccel.js';
 import { startLiveServer } from './live.js';
+import { listen } from '../../../shared/listen.js'; // http and https on the same port
 
 const app = express();
 app.disable('x-powered-by');
@@ -104,7 +105,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
   app.get('/', (req, res) => res.type('text').send('Tsunami API is running. Build the web app (npm run build) or run the Vite dev server.'));
 }
 
-app.listen(config.port, config.host, () => {
+listen(app, config.port, config.host, () => {
   console.log(`[tsunami] ${config.publicUrl} (listening ${config.host}:${config.port}) — accounts: ${config.accountsUrl}`);
   warmUp(); // find the GPU encoder now, so the first upload doesn't wait for the test
   resumePending();

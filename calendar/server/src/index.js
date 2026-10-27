@@ -12,6 +12,7 @@ import { api } from './api.js';
 import { dav, wellKnown } from './dav.js';
 import { internal } from './internal.js';
 import { notifier, startReminders } from './notify.js';
+import { listen } from '../../../shared/listen.js'; // http and https on the same port
 
 function makeApp(client, label, { withInternal } = {}) {
   const app = express();
@@ -37,7 +38,7 @@ function makeApp(client, label, { withInternal } = {}) {
   } else {
     app.get('/', (req, res) => res.type('text').send(`${label} API is running. Build the web app (npm run build).`));
   }
-  app.listen(client.port, config.host, () => console.log(`[${client.clientId}] ${label} on ${client.publicUrl} (CalDAV/CardDAV ${client.publicUrl}/dav/)`));
+  listen(app, client.port, config.host, () => console.log(`[${client.clientId}] ${label} on ${client.publicUrl} (CalDAV/CardDAV ${client.publicUrl}/dav/)`));
 }
 
 makeApp(config.calendar, `${config.brand} Calendar`, { withInternal: true });

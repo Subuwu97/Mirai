@@ -19,6 +19,7 @@ import { sendMail, mailConfigured } from './mailer.js';
 import { registerTwoStep, secondSteps } from './twostep.js';
 import { smsEnabled, maskPhone, sendSms } from './sms.js';
 import { registerNotifications } from './notify.js';
+import { listen } from '../../shared/listen.js'; // http and https on the same port
 
 await keys();
 
@@ -1004,6 +1005,6 @@ app.post('/api/signin', async (req, res) => {
 app.use((req, res) => res.status(404).send(cardPage({ title: 'Not found', heading: 'Page not found', sub: `<a href="/myaccount">Go to your account</a>`, body: '' })));
 
 secure.listen(app);
-app.listen(config.port, config.host, () => {
+listen(app, config.port, config.host, () => {
   console.log(`[accounts] ${config.brand} Account server on ${config.issuer} (listening ${config.host}:${config.port})`);
 });

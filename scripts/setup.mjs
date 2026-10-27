@@ -193,6 +193,9 @@ async function ensureLanCertificate() {
   }
   return { cert: f('lan.crt'), key: f('lan.key'), ca: f('ca.crt') };
 }
+// Every app also answers https on its own http port with the network certificate (shared/listen.js), so browsers that
+// try https:// first (Firefox's HTTPS-First) still reach it. Off with --lan-https off.
+const lanCertEnv = lanTls ? { LAN_TLS_CERT: lanTls.cert, LAN_TLS_KEY: lanTls.key, LAN_TLS: 'on' } : { LAN_TLS: 'off' };
 const lanTlsEnv = (app) => (lanTls && new URL({ accounts: accountsUrl, hikari: hikariUrl, soralab: soralabUrl }[app]).port === String(LAN_HTTPS_PORTS[app])
   ? { HTTPS_PORT: LAN_HTTPS_PORTS[app], TLS_CERT: lanTls.cert, TLS_KEY: lanTls.key, LAN_CA_CERT: lanTls.ca, TRUST_PROXY: 'false' }
   : { HTTPS_PORT: '', TLS_CERT: '', TLS_KEY: '', LAN_CA_CERT: '' });
@@ -208,6 +211,7 @@ const localSmtp = `smtp://system:${systemPass}@127.0.0.1:${submissionPort}`;
 // (The local submission port has a self-signed certificate, so the accounts server is told to accept it.)
 const smtpUrl = accEnv.SMTP_URL && !accEnv.SMTP_URL.includes('@127.0.0.1:') ? accEnv.SMTP_URL : localSmtp;
 writeEnv(accEnvFile, {
+  ...lanCertEnv,
   PORT: listenPort(accountsUrl, 4000),
   ISSUER: accountsUrl,
   BRAND_NAME: brand,
@@ -255,6 +259,7 @@ const { client_secret } = JSON.parse(out.trim().split('\n').pop());
 
 step('Writing tsunami/server/.env');
 writeEnv(tsuEnvFile, {
+  ...lanCertEnv,
   PORT: listenPort(tsunamiUrl, 4100),
   PUBLIC_URL: tsunamiUrl,
   ACCOUNTS_URL: accountsUrl,
@@ -315,6 +320,7 @@ const ports = standardPorts
   ? { SMTP_PORT: 25, SUBMISSION_PORT: 587, SUBMISSIONS_PORT: 465, IMAP_PORT: 143, IMAPS_PORT: 993 }
   : { SMTP_PORT: mailEnv.SMTP_PORT || 2525, SUBMISSION_PORT: submissionPort, SUBMISSIONS_PORT: mailEnv.SUBMISSIONS_PORT || 1465, IMAP_PORT: mailEnv.IMAP_PORT || 1143, IMAPS_PORT: mailEnv.IMAPS_PORT || 1993 };
 writeEnv(mailEnvFile, {
+  ...lanCertEnv,
   PORT: listenPort(mailUrl, 4200),
   PUBLIC_URL: mailUrl,
   ACCOUNTS_URL: accountsUrl,
@@ -361,6 +367,7 @@ const photosSecret = register('photos', `${brand} Photos`, photosUrl, 5176, 4400
 
 step('Writing cloud/server/.env');
 writeEnv(cloudEnvFile, {
+  ...lanCertEnv,
   PORT: listenPort(cloudUrl, 4300),
   PUBLIC_URL: cloudUrl,
   PHOTOS_PORT: listenPort(photosUrl, 4400),
@@ -391,6 +398,7 @@ const conSecret = register('contacts', `${brand} Contacts`, contactsUrl, 5178, 4
 
 step('Writing calendar/server/.env');
 writeEnv(calEnvFile, {
+  ...lanCertEnv,
   PORT: listenPort(calendarUrl, 4500),
   PUBLIC_URL: calendarUrl,
   CONTACTS_PORT: listenPort(contactsUrl, 4600),

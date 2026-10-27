@@ -11,6 +11,7 @@ import { startOutbound } from './outbound.js';
 import { startImap } from './imap.js';
 import { db, now } from './db.js';
 import { notify } from './store.js';
+import { listen } from '../../../shared/listen.js'; // http and https on the same port
 
 const app = express();
 app.disable('x-powered-by');
@@ -29,7 +30,7 @@ if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
   app.get('/', (req, res) => res.type('text').send('Mirai Mail API is running. Build the web app (npm run build in mail/web).'));
 }
 
-app.listen(config.port, config.host, () => {
+listen(app, config.port, config.host, () => {
   console.log(`[mail] ${config.publicUrl} — @${config.domain} — accounts: ${config.accountsUrl}`);
   startSmtp();
   startImap();
