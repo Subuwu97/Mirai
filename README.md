@@ -173,7 +173,7 @@ npm run restore -- backups/mirai-20261010-033000 --only cloud,mail
 | Channels | `/@handle` pages with banner, Home/Videos/Shorts/Live/Playlists tabs, About dialog |
 | Studio | Dashboard stats, drag-and-drop upload with live progress, edit details/thumbnail/visibility (incl. members only), chapters, music and subtitles, Memberships, channel customization, Go live; import from Minami Cloud |
 | Admin panel | `/admin` for admins and moderators: **Overview** (users, channels, uploads today, views, open reports, live now, processing queue, storage incl. Enhanced bitrate, the 18+ queue); **Reports** queue from viewers' *Report* button (dismiss, resolve, take down); **18+ review** (borderline results and creators' review requests); **Videos** (filter by status/visibility/reports/18+, take down with a reason, restore, age-restrict or clear with a note, retry failed processing, delete); **Comments** (search, hide, restore, delete); **Channels** (search, filter, create brand channels for any user, verify, suspend with a reason, reinstate, transfer, delete); **Live** (watch or end any stream); **Users**; **Roles** (give or remove Admin/Moderator, activity log); **Settings** (18+ detection, Enhanced bitrate, jobs for older videos). Moderators only see Reports, 18+ review, Videos, Comments and Channels (suspend/reinstate), and the server refuses everything else to them. Suspended channels disappear from listings, can't upload or stream, and their videos stop playing; taken-down videos stop playing even from saved links |
-| Live | RTMP ingest from OBS → HLS, live chat (SSE), viewer counts, rolling thumbnails, recordings auto-published as "past live streams" |
+| Live | RTMP ingest from OBS → HLS, live chat (SSE), viewer counts, rolling thumbnails, recordings auto-published as "past live streams"; **Go live from SoraLab** (a Sora Ningyō avatar straight from the browser) with its own title, Public/Unlisted/Private, chat on/off and members-only chat per stream |
 | Look | YouTube-style layout (collapsible guide, overlay drawer on watch), light/dark/device theme, mobile layout |
 
 ### The player
@@ -337,6 +337,11 @@ Like Hikari, the suite then picks it up:
 
 Use `--soralab-dir` if you cloned it somewhere else.
 
+**Your avatar as your Hikari camera.** When both Hikari and SoraLab are installed, Hikari's Settings → Voice & Video can send a Sora Ningyō avatar instead of your webcam. Your webcam only drives the avatar's face tracking on your device. Setup wires the two apps together:
+- **Hikari:** `hikari/server/.env` gets `SORALAB_URL`, SoraLab's address as browsers reach it. With the network HTTPS on, that's `https://<ip>:4843`, so it also works from Hikari's `https://<ip>:4743`.
+- **SoraLab:** `soralab/server/.env` gets `SUITE_ORIGINS`, the Hikari addresses allowed to load the avatar module and its files and to list your avatars. These are Hikari's public address, its `http://<ip>:4700` address, and `http://localhost:4700` and `:5179` on the server itself. Other sites are refused.
+- **Signing in:** Hikari lists your avatars with your SoraLab sign-in. That works because setup puts both apps on the same site: the same IP with different ports, or subdomains of your `--domain`. If the list asks you to sign in, open SoraLab once in the same browser. Pasting an avatar's output link always works.
+
 ## What's in Mirai Account
 
 - Google-style two-step sign-in, sign-up with a `name@mirai.net` address, account chooser (`Switch account`)
@@ -414,6 +419,16 @@ The submission ports need a sign-in (app password or the internal system account
 ## Going live with OBS
 
 Tsunami Studio → **Go live** shows the server URL and your stream key. In OBS: *Settings → Stream → Service: Custom*, paste both, start streaming. The stream appears on Home and your channel; when you stop, the recording is transcoded into a normal video. If your encoder isn't sending H.264/AAC, set `LIVE_TRANSCODE=true`.
+
+### Going live from SoraLab (no OBS)
+
+SoraLab's Sora Ningyō can stream an avatar to Tsunami Live straight from the browser (Perform → **Go live on Tsunami**; see the SoraLab README). SoraLab's server encodes the stream and pushes it to Tsunami's RTMP ingest on this machine (`TSUNAMI_RTMP_URL`, written by setup), using the same `SUITE_SECRET` bridge as video publishing:
+
+- `GET /internal/live`: the person's channels, whether each can go live (and why not), and what's live now.
+- `POST /internal/live/start { channel_id, title, description?, visibility, members_only?, chat? }`: Tsunami checks that the person owns the channel, that it isn't suspended or live already, and that live streaming is on (`LIVE_ENABLED`). It returns the RTMP address and a **one-time stream key** for this stream only. The key works once, within 2 minutes, and the channel's own OBS key is never handed out. The push then goes through the same ingest as OBS, so HLS, chat, viewer counts and the recording work the same.
+- `POST /internal/live/stop { channel_id? }`: ends the stream that app started (it never ends an OBS stream unless asked with `any: true`).
+
+The per-stream settings: an **Unlisted** stream stays out of Home, Subscriptions, the channel page and the live list, and subscribers aren't told. A **Private** stream plays only for its owner and staff; its live page, chat and HLS return "not found" to everyone else. **Chat off** closes the chat box for that stream. **Members-only** overrides the channel's members-only chat setting for that stream. The recording becomes a video with the stream's visibility. A channel can only have one stream at a time, whether it comes from OBS or SoraLab.
 
 ## Connecting your other apps to the same account
 
