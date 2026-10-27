@@ -52,7 +52,9 @@ function Chat({ stream, live }) {
           </div>
         ))}
       </div>
-      {live ? (
+      {live && stream.chat_enabled === false ? (
+        <div className="border-t border-line p-3 text-center text-sm text-fg2">Chat is turned off for this stream.</div>
+      ) : live ? (
         me.user && !stream.can_chat ? (
           <div className="border-t border-line p-3 text-center text-sm text-fg2">Only members can chat right now. <Link to={`/@${stream.channel.handle}`} className="text-accent">Join this channel</Link></div>
         ) : me.user ? (

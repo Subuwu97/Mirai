@@ -465,6 +465,8 @@ if (soralabPresent) {
     PHOTOS_URL: photosUrl,
     TSUNAMI_URL: tsunamiUrl,
     TSUNAMI_INTERNAL_URL: internalUrl(tsunamiUrl, 4100),
+    // Sora Ningyō's "Go live on Tsunami" pushes RTMP to Tsunami's ingest on this machine.
+    TSUNAMI_RTMP_URL: `rtmp://127.0.0.1:${tsuEnv.RTMP_PORT || 1935}/live`,
     // Renders use the same encoder choice as Tsunami (auto = fastest GPU that works, else CPU).
     VIDEO_ENCODER: slEnv.VIDEO_ENCODER || tsuEnv.VIDEO_ENCODER || 'auto',
     ...(tsuEnv.FFMPEG_PATH ? { FFMPEG_PATH: tsuEnv.FFMPEG_PATH } : {}),

@@ -273,6 +273,11 @@ addColumn('video_subtitles', 'stream_index', 'INTEGER');              // embedde
 addColumn('comments', 'hidden', 'INTEGER NOT NULL DEFAULT 0');        // hidden by a moderator (kept, so it can be restored)
 addColumn('videos', 'chapters', 'TEXT');                              // JSON [{start, title}] the creator set in Studio; NULL = from the description
 addColumn('videos', 'storyboard', 'TEXT');                            // JSON seek-bar preview sprites: {interval, w, h, cols, rows, count, v}
+// Per-stream options, set when a stream is started from another suite app (SoraLab's "Go live"); OBS streams use the defaults.
+addColumn('live_streams', 'visibility', `TEXT NOT NULL DEFAULT 'public'`); // public | unlisted (link only) | private (owner and staff)
+addColumn('live_streams', 'chat', 'INTEGER NOT NULL DEFAULT 1');          // 0 = chat turned off for this stream
+addColumn('live_streams', 'members_chat', 'INTEGER');                     // members-only chat for this stream; NULL = the channel's setting
+addColumn('live_streams', 'origin', 'TEXT');                              // which app started it (e.g. soralab); NULL = an RTMP encoder like OBS
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS settings (

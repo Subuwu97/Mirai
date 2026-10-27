@@ -47,6 +47,13 @@ export function card(v, ok = true) {
 const LIVE_SELECT = `SELECT s.*, c.handle AS ch_handle, c.name AS ch_name, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS ch_avatar, c.user_id AS ch_user
   FROM live_streams s JOIN channels c ON c.id = s.channel_id JOIN users u ON u.id = c.user_id`;
 
+// Unlisted and private streams (set when SoraLab starts one) stay out of every list; private ones only play for the owner and staff.
+const LISTED = `s.visibility = 'public'`;
+/** Can this viewer open the live stream? */
+export const canWatchLive = (req, s) => s.visibility !== 'private' || (req.user && (s.ch_user === req.user.id || isStaff(req.user)));
+/** Members-only chat: the stream's own setting, else the channel's. */
+const membersChat = (s, ch) => (s.members_chat == null ? !!ch.members_chat : !!s.members_chat);
+
 function liveCard(s) {
   const thumbFile = path.join(liveDir(s.id), 'thumb.jpg');
   return {
@@ -140,7 +147,7 @@ api.get('/feed', (req, res) => {
     ORDER BY v.published_at DESC LIMIT 600`).all({ cat });
   if (sort === 'trending') rows.sort((a, b) => score(b) - score(a));
   const items = rows.slice(p.offset, p.offset + p.limit).map(cardOf(req));
-  const live = p.page === 0 && !cat ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' ORDER BY s.started_at DESC LIMIT 8`).all().map(liveCard) : [];
+  const live = p.page === 0 && !cat ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' AND ${LISTED} ORDER BY s.started_at DESC LIMIT 8`).all().map(liveCard) : [];
   const shorts = p.page === 0 && !cat
     ? db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.is_short = 1 ORDER BY v.published_at DESC LIMIT 60`).all().sort((a, b) => score(b) - score(a)).slice(0, 12).map(cardOf(req))
     : [];
@@ -156,7 +163,7 @@ api.get('/feed/subscriptions', requireUser, (req, res) => {
   const p = paging(req);
   const items = db.prepare(`${VIDEO_SELECT} WHERE ${listable(req)} AND v.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)
     ORDER BY v.published_at DESC LIMIT ? OFFSET ?`).all(req.user.id, p.limit, p.offset).map(cardOf(req));
-  const live = p.page === 0 ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' AND s.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)`).all(req.user.id).map(liveCard) : [];
+  const live = p.page === 0 ? db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' AND ${LISTED} AND s.channel_id IN (SELECT channel_id FROM subscriptions WHERE user_id = ?)`).all(req.user.id).map(liveCard) : [];
   res.json({ ...pageOut(items, p), live });
 });
 
@@ -609,7 +616,7 @@ api.get('/channels/:key', (req, res) => {
   const c = findChannel(req.params.key);
   if (!c) return res.status(404).json({ error: 'not_found' });
   const stats = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(views), 0) views FROM videos v WHERE v.channel_id = ? AND ${PUBLIC}`).get(c.id);
-  const live = db.prepare(`${LIVE_SELECT} WHERE s.channel_id = ? AND s.status = 'live'`).get(c.id);
+  const live = db.prepare(`${LIVE_SELECT} WHERE s.channel_id = ? AND s.status = 'live' AND (${LISTED} OR c.user_id = ?)`).get(c.id, req.user?.id ?? -1);
   const pl = db.prepare(`SELECT COUNT(*) n FROM playlists WHERE user_id = ? AND visibility = 'public' AND kind = 'user'`).get(c.user_id).n;
   res.json({
     id: c.id, handle: c.handle, name: c.name, description: c.description, avatar: c.av, banner: c.banner, created_at: c.created_at,
@@ -663,7 +670,7 @@ api.post('/channels/:id/subscribe', requireUser, (req, res) => {
 api.get('/subscriptions', requireUser, (req, res) => {
   const rows = db.prepare(`SELECT c.id, c.handle, c.name, COALESCE(c.avatar, CASE WHEN c.is_primary = 1 THEN u.picture END) AS avatar,
       (SELECT MAX(published_at) FROM videos v WHERE v.channel_id = c.id AND ${PUBLIC}) AS last_upload,
-      EXISTS(SELECT 1 FROM live_streams s WHERE s.channel_id = c.id AND s.status = 'live') AS is_live
+      EXISTS(SELECT 1 FROM live_streams s WHERE s.channel_id = c.id AND s.status = 'live' AND ${LISTED}) AS is_live
     FROM subscriptions s JOIN channels c ON c.id = s.channel_id JOIN users u ON u.id = c.user_id
     WHERE s.user_id = ? ORDER BY is_live DESC, last_upload DESC`).all(req.user.id);
   res.json(rows.map((r) => ({ ...r, is_live: !!r.is_live })));
@@ -878,15 +885,17 @@ api.post('/studio/live/reset-key', requireUser, (req, res) => {
 // ---------------------------------------------------------------- live
 
 api.get('/live', (req, res) => {
-  res.json(db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' ORDER BY s.started_at DESC`).all().map(liveCard).sort((a, b) => b.viewers - a.viewers));
+  res.json(db.prepare(`${LIVE_SELECT} WHERE s.status = 'live' AND ${LISTED} ORDER BY s.started_at DESC`).all().map(liveCard).sort((a, b) => b.viewers - a.viewers));
 });
 
 api.get('/live/:id', (req, res) => {
   const s = db.prepare(`${LIVE_SELECT} WHERE s.id = ?`).get(req.params.id);
-  if (!s) return res.status(404).end();
+  if (!s || !canWatchLive(req, s)) return res.status(404).end();
   const uid = req.user?.id;
   const ch = db.prepare('SELECT members_chat, user_id FROM channels WHERE id = ?').get(s.channel_id);
-  res.json({ ...liveCard(s), members_chat: !!ch.members_chat, can_chat: !ch.members_chat || ch.user_id === uid || !!memberLevel(uid, s.channel_id) || isStaff(req.user),
+  const mc = membersChat(s, ch);
+  res.json({ ...liveCard(s), visibility: s.visibility, chat_enabled: !!s.chat, members_chat: mc,
+    can_chat: !!s.chat && (!mc || ch.user_id === uid || !!memberLevel(uid, s.channel_id) || isStaff(req.user)),
     channel: { ...channelBrief(s), subscribers: subscriberCount(s.channel_id),
     subscribed: !!(uid && db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND channel_id = ?').get(uid, s.channel_id)) },
   is_owner: !!(req.user && s.ch_user === req.user.id) });
@@ -901,26 +910,28 @@ const chatOut = (m, ownerChannel) => {
 };
 
 api.get('/live/:id/chat', (req, res) => {
-  const s = db.prepare('SELECT * FROM live_streams WHERE id = ?').get(req.params.id);
-  if (!s) return res.status(404).end();
+  const s = db.prepare(`${LIVE_SELECT} WHERE s.id = ?`).get(req.params.id);
+  if (!s || !canWatchLive(req, s)) return res.status(404).end();
   const rows = db.prepare(`${CHAT_SELECT} WHERE m.stream_id = ? ORDER BY m.id DESC LIMIT 150`).all(s.id).reverse();
   res.json(rows.map((m) => chatOut(m, s.channel_id)));
 });
 
 api.get('/live/:id/events', (req, res) => {
-  const s = db.prepare('SELECT * FROM live_streams WHERE id = ?').get(req.params.id);
-  if (!s) return res.status(404).end();
+  const s = db.prepare(`${LIVE_SELECT} WHERE s.id = ?`).get(req.params.id);
+  if (!s || !canWatchLive(req, s)) return res.status(404).end();
   addWatcher(s.id, req, res);
 });
 
 const lastChat = new Map();
 api.post('/live/:id/chat', requireUser, (req, res) => {
-  const s = db.prepare('SELECT * FROM live_streams WHERE id = ?').get(req.params.id);
-  if (!s || s.status !== 'live') return res.status(400).json({ error: 'not_live', message: 'Chat is closed.' });
+  const s = db.prepare(`${LIVE_SELECT} WHERE s.id = ?`).get(req.params.id);
+  if (!s || !canWatchLive(req, s)) return res.status(404).end();
+  if (s.status !== 'live') return res.status(400).json({ error: 'not_live', message: 'Chat is closed.' });
+  if (!s.chat) return res.status(403).json({ error: 'chat_off', message: 'Chat is turned off for this stream.' });
   const text = clean(req.body.text, 200);
   if (!text) return res.status(400).end();
   const ch = db.prepare('SELECT * FROM channels WHERE id = ?').get(s.channel_id);
-  if (ch.members_chat && ch.user_id !== req.user.id && !memberLevel(req.user.id, ch.id) && !isStaff(req.user)) {
+  if (membersChat(s, ch) && ch.user_id !== req.user.id && !memberLevel(req.user.id, ch.id) && !isStaff(req.user)) {
     return res.status(403).json({ error: 'members_chat', message: 'Members-only chat. Join this channel to chat.' });
   }
   const k = `${s.id}:${req.user.id}`;

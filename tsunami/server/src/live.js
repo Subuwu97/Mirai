@@ -14,6 +14,11 @@ let liveProfile = null;
 if (config.liveTranscode) videoProfile().then((p) => { liveProfile = p; }).catch(() => {});
 
 const running = new Map();   // streamKey -> { streamId, proc, sessionId }
+// One-time stream keys for streams started by another suite app (SoraLab's "Go live", see internal.js): the app gets a
+// key for this stream only, with its own title and options, so the channel's own OBS key never leaves Tsunami.
+const pending = new Map();   // one-time key -> { channelId, title, description, visibility, chat, members_chat, origin, expires }
+const PENDING_MS = 2 * 60e3; // the app must start publishing within this time
+const liveNow = db.prepare(`SELECT id FROM live_streams WHERE channel_id = ? AND status = 'live'`);
 let nms = null;
 const watchers = new Map();  // streamId -> Set<res>
 
@@ -51,11 +56,15 @@ export function addWatcher(streamId, req, res) {
 }
 
 // ---------------------------------------------------------------- RTMP ingest
-function startPackager(key, channel, sessionId) {
+function startPackager(key, channel, sessionId, opts = null) {
   const t = now();
   const streamId = newId();
-  db.prepare('INSERT INTO live_streams (id, channel_id, title, description, category, status, started_at) VALUES (?,?,?,?,?,?,?)')
-    .run(streamId, channel.id, channel.live_title || `${channel.name} live`, channel.live_description, channel.live_category, 'live', t);
+  const title = opts?.title || channel.live_title || `${channel.name} live`;
+  const visibility = opts?.visibility || 'public';
+  db.prepare(`INSERT INTO live_streams (id, channel_id, title, description, category, status, started_at, visibility, chat, members_chat, origin)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(streamId, channel.id, title, opts ? opts.description : channel.live_description, channel.live_category, 'live', t,
+      visibility, opts?.chat === false ? 0 : 1, opts?.members_chat == null ? null : opts.members_chat ? 1 : 0, opts?.origin || null);
 
   const dir = liveDir(streamId);
   fs.mkdirSync(dir, { recursive: true });
@@ -81,8 +90,9 @@ function startPackager(key, channel, sessionId) {
   proc.stderr.on('data', (d) => process.stderr.write(`[live ${streamId}] ${d}`));
   proc.on('close', () => finishStream(streamId));
   running.set(key, { streamId, proc, sessionId });
-  console.log(`[live] ${channel.handle} went live -> stream ${streamId}`);
-  announceLive(channel.id, streamId, channel.live_title || `${channel.name} live`);
+  console.log(`[live] ${channel.handle} went live -> stream ${streamId}${opts?.origin ? ` (from ${opts.origin})` : ''}`);
+  // Unlisted and private streams aren't announced to subscribers.
+  if (visibility === 'public') announceLive(channel.id, streamId, title);
 }
 
 function finishStream(streamId) {
@@ -101,8 +111,8 @@ function finishStream(streamId) {
     fs.mkdirSync(videoDir(vodId), { recursive: true });
     fs.renameSync(rec, path.join(videoDir(vodId), 'source.mkv'));
     db.prepare(`INSERT INTO videos (id, channel_id, title, description, category, visibility, is_short, status, source, live_stream_id, created_at, published_at)
-      VALUES (?,?,?,?,?, 'public', 0, 'processing', 'source.mkv', ?, ?, ?)`)
-      .run(vodId, s.channel_id, s.title, s.description, s.category, streamId, t, s.started_at);
+      VALUES (?,?,?,?,?,?, 0, 'processing', 'source.mkv', ?, ?, ?)`)
+      .run(vodId, s.channel_id, s.title, s.description, s.category, s.visibility || 'public', streamId, t, s.started_at);
     db.prepare('UPDATE live_streams SET vod_video_id = ? WHERE id = ?').run(vodId, streamId);
     enqueue(vodId);
   } else fs.rm(rec, { force: true }, () => {});
@@ -129,6 +139,35 @@ export function endStream(streamId) {
   return false;
 }
 
+/** The live stream on a channel right now (id), or null. */
+export const liveStreamOf = (channelId) => liveNow.get(channelId)?.id || null;
+
+/**
+ * A one-time stream key for a stream another suite app starts on `channel` (the caller checked who may stream).
+ * Publishing to rtmp://…/live/<key> starts the stream with these options, through the same checks as OBS.
+ */
+export function prepareStream(channel, opts) {
+  for (const [k, p] of pending) if (p.channelId === channel.id || p.expires < now()) pending.delete(k); // one waiting key per channel
+  const key = 'tsl_' + newId(18);
+  pending.set(key, { ...opts, channelId: channel.id, expires: now() + PENDING_MS });
+  return { key, expires_at: now() + PENDING_MS };
+}
+/** Forgets the waiting one-time keys of a channel (the app gave up before publishing). */
+export function cancelPrepared(channelId) {
+  for (const [k, p] of pending) if (p.channelId === channelId) pending.delete(k);
+}
+/** Which channel (and options) a stream key publishes to: a channel's own key, or a one-time key that hasn't expired. */
+function resolveKey(key) {
+  const p = key && pending.get(key);
+  if (p) {
+    if (p.expires < now()) { pending.delete(key); return null; }
+    const channel = db.prepare('SELECT * FROM channels WHERE id = ?').get(p.channelId);
+    return channel ? { channel, opts: p } : null;
+  }
+  const channel = key && db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
+  return channel ? { channel, opts: null } : null;
+}
+
 export function startLiveServer() {
   // Anything still marked live after a restart is over.
   for (const s of db.prepare(`SELECT id FROM live_streams WHERE status = 'live'`).all()) finishStream(s.id);
@@ -141,16 +180,19 @@ export function startLiveServer() {
 
   nms.on('prePublish', (id, streamPath) => {
     const [, app, key] = streamPath.split('/');
-    const channel = app === 'live' && db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
-    if (!channel || channel.status === 'suspended' || running.has(key)) {
+    const channel = app === 'live' && resolveKey(key)?.channel;
+    // One stream per channel at a time, whichever key it uses (OBS and a suite app can't both be live).
+    if (!channel || channel.status === 'suspended' || running.has(key) || liveStreamOf(channel.id)) {
       console.log(`[live] rejected publish to ${app}/${key ? key.slice(0, 8) + '…' : ''}`);
       nms.getSession(id)?.reject();
     }
   });
   nms.on('postPublish', (id, streamPath) => {
     const key = streamPath.split('/')[2];
-    const channel = db.prepare('SELECT * FROM channels WHERE stream_key = ?').get(key);
-    if (channel) setTimeout(() => startPackager(key, channel, id), 500);
+    const r = resolveKey(key);
+    if (!r) return;
+    pending.delete(key); // one-time keys are used up once publishing starts
+    setTimeout(() => startPackager(key, r.channel, id, r.opts), 500);
   });
   nms.on('donePublish', (id, streamPath) => {
     const key = streamPath.split('/')[2];

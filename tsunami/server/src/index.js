@@ -11,7 +11,7 @@ import { internal } from './internal.js';
 import { db } from './db.js';
 import { resumePending } from './media.js';
 import { backfillScans } from './nsfw.js';
-import { enhancedAllowed, canView } from './api.js';
+import { enhancedAllowed, canView, canWatchLive } from './api.js';
 import { warmUp } from './hwaccel.js';
 import { startLiveServer } from './live.js';
 
@@ -24,6 +24,7 @@ app.use(express.json({ limit: '256kb' }));
 // Every /media request is checked on its canonical path, and express.static then serves exactly that path: otherwise
 // "//videos/…", "/./videos/…" or "%2e" spellings would reach the files without passing the checks below.
 const mediaInfo = db.prepare(`SELECT v.*, c.status AS ch_status, c.user_id FROM videos v JOIN channels c ON c.id = v.channel_id WHERE v.id = ?`);
+const liveInfo = db.prepare('SELECT s.visibility, c.user_id AS ch_user FROM live_streams s JOIN channels c ON c.id = s.channel_id WHERE s.id = ?');
 app.use('/media', session, (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(405).end();
   let p;
@@ -34,6 +35,13 @@ app.use('/media', session, (req, res, next) => {
   // Original uploads, temp files and raw recordings are never served.
   if (/\/source(\.[^/]*)?$/.test(p) || /^\/(tmp|recordings)(\/|$)/.test(p)) return res.status(404).end();
   req.url = encodeURI(p) + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+  // Private live streams (started from SoraLab) play only for their owner and staff.
+  const lm = /^\/live\/([^/]+)\//.exec(p);
+  if (lm) {
+    const s = liveInfo.get(lm[1]);
+    if (s && s.visibility !== 'public') res.set('Cache-Control', 'private, no-store');
+    return s && !canWatchLive(req, s) ? res.status(404).end() : next();
+  }
   const m = /^\/videos\/([^/]+)(\/.*)?$/.exec(p);
   if (!m) return next();
   const v = mediaInfo.get(m[1]);
