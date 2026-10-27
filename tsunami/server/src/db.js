@@ -181,7 +181,6 @@ if (/user_id\s+INTEGER NOT NULL UNIQUE/.test(db.prepare(`SELECT sql FROM sqlite_
   })();
   db.pragma('foreign_keys = ON');
 }
-addColumn('video_music', 'at_seconds', 'INTEGER'); // where the song starts in the video (recognized music)
 addColumn('channels', 'is_primary', 'INTEGER NOT NULL DEFAULT 1'); // the account's own channel (comments and chat appear as it)
 addColumn('channels', 'status', `TEXT NOT NULL DEFAULT 'active'`);  // active | suspended
 addColumn('channels', 'status_reason', 'TEXT');
@@ -249,6 +248,7 @@ CREATE TABLE IF NOT EXISTS memberships (
   PRIMARY KEY (channel_id, user_id)
 );
 `);
+addColumn('video_music', 'at_seconds', 'INTEGER'); // where the song starts in the video (recognized music)
 
 // ---------------------------------------------------------------- v3: roles, 18+ restriction, enhanced bitrate, embedded subtitles
 
