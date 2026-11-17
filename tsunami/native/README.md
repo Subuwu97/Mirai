@@ -41,6 +41,6 @@ On iOS, Apple's App Transport Security may block a self-hosted plain-HTTP addres
 
 ## Scope and release checklist
 
-The app starts on a bundled server setup screen. The user can save the server address and use the reconnect button on later launches. To switch servers, clear the app's site data or reinstall for now. Remote Tsunami content receives no Tauri IPC capabilities.
+The app starts on a bundled server setup screen prefilled with the hosted Tsunami address. The user can connect immediately, change the address, and save it for later launches. To switch servers, clear the app's site data or reinstall for now. Remote Tsunami content receives no Tauri IPC capabilities.
 
 Before release, maintainers still need to build and sign each target, set up Apple provisioning, test OIDC/passkeys and media playback against real self-hosted servers, verify iOS ATS/certificate behavior, and provide platform store metadata. Builds are not run as part of this change.
