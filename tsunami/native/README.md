@@ -18,6 +18,7 @@ From this directory:
 
 ```sh
 cargo install tauri-cli --version "^2"
+cargo tauri icon icons/tsunami.png
 cargo tauri dev
 cargo tauri build
 ```
