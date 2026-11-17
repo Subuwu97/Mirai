@@ -50,6 +50,9 @@ jobs:
           node-version: "22"
       - name: Install Tauri CLI
         run: npm install --global @tauri-apps/cli@2.12.5
+      - name: Generate platform icons
+        working-directory: tsunami/native
+        run: tauri icon icons/tsunami.png --output icons
       - name: Build Windows installers
         working-directory: tsunami/native
         run: tauri build --bundles msi nsis
