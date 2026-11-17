@@ -33,6 +33,7 @@ import java.util.Locale;
 
 public final class MainActivity extends Activity {
     private static final String SERVER_KEY = "server_url";
+    private static final String DEFAULT_SERVER_URL = "https://tsunami.hy-rain.net";
     private static final int FILE_PICKER_REQUEST = 4101;
     private static final int NAVY = Color.rgb(15, 17, 36);
     private static final int ACCENT = Color.rgb(92, 200, 255);
@@ -50,7 +51,7 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(NAVY);
         getWindow().setNavigationBarColor(NAVY);
-        serverUrl = getPreferences(MODE_PRIVATE).getString(SERVER_KEY, null);
+        serverUrl = getPreferences(MODE_PRIVATE).getString(SERVER_KEY, DEFAULT_SERVER_URL);
         if (serverUrl == null || serverUrl.isEmpty()) {
             showSetup(null);
         } else {
@@ -92,7 +93,7 @@ public final class MainActivity extends Activity {
         address.setSingleLine(true);
         address.setHint(R.string.setup_hint);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(previousValue == null ? "" : previousValue);
+        address.setText(previousValue == null ? DEFAULT_SERVER_URL : previousValue);
         address.setSelectAllOnFocus(true);
         address.setTextColor(TEXT);
         address.setHintTextColor(Color.rgb(130, 138, 177));
