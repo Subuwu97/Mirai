@@ -3,6 +3,7 @@ const input = document.querySelector("#server-url");
 const error = document.querySelector("#error");
 const savedButton = document.querySelector("#saved-server");
 const key = "mirai.tsunami.server";
+const defaultServer = "https://tsunami.hy-rain.net";
 
 function normalizeServer(value) {
   const url = new URL(value.trim());
@@ -15,8 +16,8 @@ function normalizeServer(value) {
 }
 
 const saved = localStorage.getItem(key);
+input.value = saved || defaultServer;
 if (saved) {
-  input.value = saved;
   savedButton.hidden = false;
   savedButton.textContent = `Reconnect to ${saved}`;
   savedButton.addEventListener("click", () => form.requestSubmit());
