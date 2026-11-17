@@ -44,6 +44,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -51,7 +52,7 @@ jobs:
         run: npm install --global @tauri-apps/cli@2.12.5
       - name: Build Windows installers
         working-directory: tsunami/native
-        run: tauri build --bundles msi,nsis
+        run: tauri build --bundles msi nsis
       - uses: actions/upload-artifact@v4
         with:
           name: tsunami-windows-installers
