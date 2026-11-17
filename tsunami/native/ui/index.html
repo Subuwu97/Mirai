@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Tsunami</title>
+  <link rel="stylesheet" href="setup.css">
+  <script src="setup.js" defer></script>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><img src="brand.png" alt=""><span>TSUNAMI</span></div>
+    <p class="eyebrow">MIRAI VIDEO</p>
+    <h1>Connect to your server</h1>
+    <p class="intro">Enter the Tsunami address provided by the person who runs your Mirai server.</p>
+    <form id="connect-form">
+      <label for="server-url">Tsunami server address</label>
+      <input id="server-url" name="server-url" type="url" inputmode="url" autocomplete="url"
+        placeholder="https://tsunami.example.com" required>
+      <p class="hint">Use the full address, including <code>http://</code> or <code>https://</code>.</p>
+      <p id="error" class="error" role="alert" hidden></p>
+      <button type="submit">Connect</button>
+    </form>
+    <button id="saved-server" class="secondary" type="button" hidden></button>
+    <p class="privacy">Your sign-in stays on your server. This app does not provide a Mirai-hosted account.</p>
+  </main>
+</body>
+</html>

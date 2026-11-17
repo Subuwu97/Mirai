@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#0F1124" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#1A1F3D" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#22294C" android:pathData="M0,127c54,-42 103,-35 151,1s104,41 169,0v52h-320z" />
+    <path android:fillColor="#303966" android:pathData="M0,146c55,-27 100,-26 151,2s107,31 169,0v32h-320z" />
+    <path android:fillColor="#5CC8FF" android:pathData="M0,137c55,-26 100,-24 151,4s107,29 169,-1v5c-62,30 -117,28 -172,0s-100,-30 -148,-3z" />
+    <path android:fillColor="#B49CFF" android:pathData="M0,155c51,-19 100,-18 151,6s105,22 169,0v4c-61,22 -117,20 -172,-4s-100,-26 -148,-2z" />
+    <!-- TSUNAMI wordmark in simple block strokes. -->
+    <path android:fillColor="#E6EFFF" android:pathData="M116,39h22v5h-8v23h-6v-23h-8z M145,39h6v19c0,4 2,6 6,6s6,-2 6,-6v-19h6v19c0,8 -4,12 -12,12s-12,-4 -12,-12z M174,70v-6c3,2 6,3 9,3 4,0 6,-2 6,-4 0,-2 -2,-3 -7,-5 -6,-2 -9,-5 -9,-10 0,-6 5,-10 12,-10 4,0 7,1 10,2v6c-3,-2 -6,-3 -9,-3 -4,0 -6,2 -6,4 0,2 2,3 7,5 6,2 9,5 9,10 0,6 -5,10 -12,10 -4,0 -8,-1 -11,-2z M199,39h6v18l15,-18h7l-13,15 14,20h-7l-11,-16 -5,6v10h-6z M239,39h6l14,35h-7l-3,-8h-14l-3,8h-7z M237,60h10l-5,-13z M264,39h8v35h-6v-24l-9,24h-5l-9,-24v24h-6v-35h8l10,25z" />
+</vector>
