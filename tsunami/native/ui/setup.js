@@ -19,7 +19,7 @@ if (saved) {
   input.value = saved;
   savedButton.hidden = false;
   savedButton.textContent = `Reconnect to ${saved}`;
-  savedButton.addEventListener("click", () => window.location.assign(saved));
+  savedButton.addEventListener("click", () => form.requestSubmit());
 }
 
 form.addEventListener("submit", (event) => {
