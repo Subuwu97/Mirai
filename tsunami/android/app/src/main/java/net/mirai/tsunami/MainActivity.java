@@ -2,8 +2,8 @@ package net.mirai.tsunami;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -12,9 +12,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowManager;
-import android.webkit.ConsoleMessage;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -34,11 +32,9 @@ import android.widget.Toast;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
-    private static final String PREFS = "tsunami";
     private static final String SERVER_KEY = "server_url";
     private static final int FILE_PICKER_REQUEST = 4101;
     private static final int NAVY = Color.rgb(15, 17, 36);
-    private static final int INDIGO = Color.rgb(26, 31, 61);
     private static final int ACCENT = Color.rgb(92, 200, 255);
     private static final int TEXT = Color.rgb(230, 239, 255);
 
@@ -92,6 +88,7 @@ public final class MainActivity extends Activity {
         page.addView(detail, detailParams);
 
         EditText address = new EditText(this);
+        address.setId(View.generateViewId());
         address.setSingleLine(true);
         address.setHint(R.string.setup_hint);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
@@ -106,6 +103,7 @@ public final class MainActivity extends Activity {
         page.addView(address, addressParams);
 
         Button connect = new Button(this);
+        connect.setId(View.generateViewId());
         connect.setText(R.string.connect);
         connect.setTextSize(16);
         connect.setAllCaps(false);
@@ -168,7 +166,8 @@ public final class MainActivity extends Activity {
         Uri uri = Uri.parse(value);
         String scheme = uri.getScheme();
         if (scheme == null || (!scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("http"))
-                || uri.getHost() == null || uri.getUserInfo() != null) {
+                || uri.getHost() == null || uri.getUserInfo() != null
+                || uri.getQuery() != null || uri.getFragment() != null) {
             return null;
         }
         String path = uri.getPath();
@@ -269,7 +268,23 @@ public final class MainActivity extends Activity {
                 filePathCallback = callback;
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 pick.addCategory(Intent.CATEGORY_OPENABLE);
-                pick.setType("*/*");
+                String[] acceptTypes = params.getAcceptTypes();
+                java.util.ArrayList<String> filteredTypes = new java.util.ArrayList<>();
+                if (acceptTypes != null) {
+                    for (String type : acceptTypes) {
+                        if (type != null && !type.trim().isEmpty()) filteredTypes.add(type.trim());
+                    }
+                }
+                if (filteredTypes.size() == 1) {
+                    pick.setType(filteredTypes.get(0));
+                } else if (!filteredTypes.isEmpty()) {
+                    pick.setType("*/*");
+                    pick.putExtra(Intent.EXTRA_MIME_TYPES, filteredTypes.toArray(new String[0]));
+                } else {
+                    pick.setType("*/*");
+                }
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
+                        params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try {
                     startActivityForResult(pick, FILE_PICKER_REQUEST);
                 } catch (android.content.ActivityNotFoundException e) {
@@ -303,10 +318,6 @@ public final class MainActivity extends Activity {
                 hideCustomView();
             }
 
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage message) {
-                return super.onConsoleMessage(message);
-            }
         });
 
         page.addView(toolbar, new LinearLayout.LayoutParams(
@@ -397,8 +408,16 @@ public final class MainActivity extends Activity {
         if (filePathCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK && data != null) {
-            Uri uri = data.getData();
-            if (uri != null) result = new Uri[] { uri };
+            ClipData clips = data.getClipData();
+            if (clips != null && clips.getItemCount() > 0) {
+                result = new Uri[clips.getItemCount()];
+                for (int i = 0; i < clips.getItemCount(); i++) {
+                    result[i] = clips.getItemAt(i).getUri();
+                }
+            } else {
+                Uri uri = data.getData();
+                if (uri != null) result = new Uri[] { uri };
+            }
         }
         filePathCallback.onReceiveValue(result);
         filePathCallback = null;
