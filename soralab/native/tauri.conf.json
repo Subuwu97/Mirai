@@ -25,7 +25,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "category": "Graphics",
+    "category": "Graphics and Design",
     "shortDescription": "SoraLab SoraLab for your Mirai server",
     "icon": [
       "icons/32x32.png",
