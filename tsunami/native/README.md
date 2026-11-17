@@ -54,7 +54,7 @@ The Mirai suite setup script already configures these addresses and the app-to-a
 npm run setup -- --domain hy-rain.net
 ```
 
-This writes the OIDC client URLs, secure-cookie and proxy settings, Hikari's SoraLab URL, SoraLab's Hikari origin allowlist, and a Caddy configuration for the installed apps. If you use the suite's Caddy service, rerun the service installer after setup so it loads the generated HTTPS routes. If another reverse proxy serves HTTPS, route these hostnames to the local app ports: Account 4000, Tsunami 4100, Hikari 4700, and SoraLab 4800; then restart the Mirai suite service to reload its environment.
+This writes the OIDC client URLs, secure-cookie and proxy settings, Hikari's SoraLab URL, SoraLab's Hikari origin allowlist, and a Caddy configuration for the installed apps. If you use the suite's Caddy service, rerun the service installer after setup so it loads the generated HTTPS routes. If another reverse proxy serves HTTPS, route these hostnames to the local app ports: Account 4000, Tsunami 4100, Mail 4200, Cloud 4300, Photos 4400, Calendar 4500, Contacts 4600, Hikari 4700, and SoraLab 4800; then restart the Mirai suite service to reload its environment.
 
 Create A or AAAA records for each hostname that points to this server. The TLS certificate must cover all four names, and HTTPS must reach the reverse proxy. A certificate and route for Tsunami alone will not cover Account sign-in, Hikari, or SoraLab.
 
