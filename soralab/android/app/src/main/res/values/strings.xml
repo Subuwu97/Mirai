@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SoraLab</string>
+    <string name="setup_title">Connect to SoraLab</string>
+    <string name="setup_hint">https://soralab.example.com</string>
+    <string name="connect">Connect</string>
+    <string name="change_server">Change server</string>
+    <string name="http_warning_title">Connect over HTTP?</string>
+    <string name="http_warning">This server uses an unencrypted connection. Continue only on a trusted local network. Use HTTPS when connecting outside your home network.</string>
+    <string name="cancel">Cancel</string>
+    <string name="continue_label">Continue</string>
+    <string name="invalid_server">Enter a valid SoraLab server address, for example https://soralab.example.com.</string>
+    <string name="loading_error">Could not load this SoraLab server. Check the address and your connection.</string>
+</resources>
