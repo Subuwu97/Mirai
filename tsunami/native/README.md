@@ -39,6 +39,25 @@ Use the exact Tsunami URL printed by the Mirai server setup, including its schem
 
 On iOS, Apple's App Transport Security may block a self-hosted plain-HTTP address. For development on a trusted LAN, configure a narrow ATS exception for the server host in the generated iOS app's `Info.plist`; do not enable arbitrary insecure loads for a public release. HTTPS avoids this exception.
 
+## Mirai suite domains
+
+For this server, the expected HTTPS addresses are:
+
+- Mirai Account: `https://accounts.hy-rain.net`
+- Tsunami: `https://tsunami.hy-rain.net`
+- Hikari: `https://hikari.hy-rain.net`
+- SoraLab: `https://soralab.hy-rain.net`
+
+The Mirai suite setup script already configures these addresses and the app-to-app settings when the Hikari and SoraLab repositories are installed beside Mirai. On the server, run this from the Mirai suite folder:
+
+```sh
+npm run setup -- --domain hy-rain.net
+```
+
+This writes the OIDC client URLs, secure-cookie and proxy settings, Hikari's SoraLab URL, SoraLab's Hikari origin allowlist, and a Caddy configuration for the installed apps. If you use the suite's Caddy service, rerun the service installer after setup so it loads the generated HTTPS routes. If another reverse proxy serves HTTPS, route these hostnames to the local app ports: Account 4000, Tsunami 4100, Hikari 4700, and SoraLab 4800; then restart the Mirai suite service to reload its environment.
+
+Create A or AAAA records for each hostname that points to this server. The TLS certificate must cover all four names, and HTTPS must reach the reverse proxy. A certificate and route for Tsunami alone will not cover Account sign-in, Hikari, or SoraLab.
+
 ## Scope and release checklist
 
 The app starts on a bundled server setup screen prefilled with the hosted Tsunami address. The user can connect immediately, change the address, and save it for later launches. To switch servers, clear the app's site data or reinstall for now. Remote Tsunami content receives no Tauri IPC capabilities.
